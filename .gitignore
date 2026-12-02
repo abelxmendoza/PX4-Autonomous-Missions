@@ -49,3 +49,8 @@ build/
 sim_assets/raw/
 sim_assets/samples/
 models_generated/
+
+# Environment scans (Echo-3 Mesh etc.) show the inside of real places: keep local
+models_scanned/
+worlds_scanned/
+sim_assets/spaitial_ledger.jsonl

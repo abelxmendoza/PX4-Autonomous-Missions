@@ -52,6 +52,7 @@ Beyond the autonomy stack, the repository is a firmware-validation harness. Each
 | **Declarative test specs** | Strict YAML mission specs, mock execution, telemetry and requirement-linked reports; no live adapter yet | [test_specs.md](docs/test_specs.md) |
 | **Offline evidence tools** | ULog validity/timing checks and recorded depth-policy report verification; synthetic depth is a standalone prototype | [ULog](docs/FLIGHT_LOG_MVP.md) · [Perception](docs/perception_replay.md) |
 | **World import** | Experimental RealmForge JSON → static Gazebo obstacles; mission geometry still needs acceptance testing | [World adapter](docs/realmforge_integration.md) |
+| **Scanned environments** | Metric phone scans (SpAItial Echo-3 Mesh GLB) → static Gazebo model with budgeted collision, spawn headroom check and PX4 world; API client behind a spend guard. Unit-tested offline; no real scan flown yet | [Scanned environments](docs/scanned_environments.md) |
 | **Test plan** | Levels, pass/fail criteria, what was executed and what needs hardware | [TEST_PLAN.md](docs/TEST_PLAN.md) |
 
 ```bash
