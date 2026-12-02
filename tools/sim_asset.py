@@ -18,6 +18,12 @@ ProjectSim (optional; PROJECTSIM_TOKEN in the environment):
   ps-fetch ID [--set]                       download when complete (free)
   ps-import PLAN.yaml ITEM ID [--variant N] raw download -> Gazebo model
 
+Scanned environments (SpAItial Echo-3 Mesh; SPAITIAL_API_KEY for the API):
+  scan-import SCAN.glb --name N [--world W --spawn X,Y]   metric scan -> model + PX4 world (offline)
+  scan-quote FRAMES                         free price/ETA quote
+  scan-submit ZIP_URL --frames N --title T --max-credits C --confirm-spend   SPENDS CREDITS
+  scan-fetch REQUEST_ID                     status, or download GLB/cameras/floorplan (free)
+
 See docs/sim_asset_pipeline.md.
 """
 import argparse
@@ -29,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 ASSETS = ROOT / "sim_assets"
 LEDGER = ASSETS / "projectsim_ledger.jsonl"
+SCAN_LEDGER = ASSETS / "spaitial_ledger.jsonl"
+# Scans show the inside of a real place: generated models and worlds stay
+# out of git by default (both paths are gitignored).
+SCANS = ROOT / "models_scanned"
+SCAN_WORLDS = ROOT / "worlds_scanned"
 RAW = ASSETS / "raw"
 SAMPLES = ASSETS / "samples"
 
@@ -194,6 +205,63 @@ def cmd_ps_import(a):
     _import(raw / glb, _spec({"name": name, **settings}), provenance, a.out, a.overwrite)
 
 
+def scan_tris_default():
+    from sim_assets.scan_world import DEFAULT_SCAN_COLLISION_TRIS
+    return DEFAULT_SCAN_COLLISION_TRIS
+
+
+def cmd_scan_import(a):
+    from sim_assets import scan_world
+    provenance = {"source": a.source, "path": str(a.scan), "license": a.license,
+                  "description": a.description or f"{a.name}: metric environment scan"}
+    manifest, collision = scan_world.import_scan(a.scan, a.name, a.out, provenance,
+                                                 a.max_collision_tris, a.up, a.overwrite)
+    spawn = None
+    if a.spawn:
+        x, y = (float(v) for v in a.spawn.split(","))
+        spawn = scan_world.vertical_clearance(collision, x, y)
+    report = {"model": str(Path(a.out) / a.name), "extents_m": manifest["extents_m"],
+              "scan": manifest["provenance"]["scan"], "spawn": spawn,
+              "warnings": manifest["warnings"]}
+    if a.world:
+        record = scan_world.build_world(a.world, a.name, manifest, spawn,
+                                        a.worlds / f"{a.world}.sdf", a.out)
+        report["world"] = str(a.worlds / f"{a.world}.sdf")
+        report["launch"] = (f"GZ_SIM_RESOURCE_PATH={a.out}:{a.worlds}:$GZ_SIM_RESOURCE_PATH "
+                            f"PX4_GZ_WORLD={a.world}"
+                            + (f" PX4_GZ_MODEL_POSE={record['px4_gz_model_pose']}" if spawn else "")
+                            + " make px4_sitl gz_x500")
+    print(json.dumps(report, indent=2))
+
+
+def cmd_scan_quote(a):
+    from sim_assets import spaitial as sp
+    quote = sp.Client().quote(a.frames)
+    quote["documented_credits"] = sp.expected_credits(a.frames)
+    quote["usd"] = quote["required_credits"] / 100
+    print(json.dumps(quote, indent=2))
+
+
+def cmd_scan_submit(a):
+    from sim_assets import spaitial as sp
+    try:
+        entry = sp.submit(sp.Client(), sp.Ledger(SCAN_LEDGER), a.zip_url, a.frames, a.title,
+                          a.max_credits, confirm_spend=a.confirm_spend)
+    except sp.SpendNotConfirmed as err:
+        print(f"DRY RUN: {err}. Request body:")
+        print(json.dumps(sp.request_body(a.zip_url, a.title), indent=2))
+        print("Nothing sent. Re-run with --confirm-spend after approval.")
+        return 2
+    except (sp.BudgetExceeded, sp.SpaitialError) as err:
+        sys.exit(f"not submitted: {err}")
+    print(json.dumps(entry, indent=2))
+
+
+def cmd_scan_fetch(a):
+    from sim_assets import spaitial as sp
+    print(json.dumps(sp.fetch(sp.Client(), a.request_id, RAW, sp.Ledger(SCAN_LEDGER)), indent=2))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -281,6 +349,30 @@ def main(argv=None):
     s.add_argument("--out", type=Path, default=MODELS)
     s.add_argument("--overwrite", action="store_true")
     s.set_defaults(func=cmd_ps_import)
+
+    s = sub.add_parser("scan-import")
+    s.add_argument("scan", type=Path, help="metric +Y-up GLB (Echo-3 Mesh textured_mesh.glb)")
+    s.add_argument("--name", required=True)
+    s.add_argument("--world", help="also write worlds/WORLD.sdf with the scan at the origin")
+    s.add_argument("--spawn", help="X,Y in metres (model frame), e.g. --spawn=-1.5,0: report floor/ceiling there")
+    s.add_argument("--up", default="y", choices=["y", "z"])
+    s.add_argument("--max-collision-tris", type=int, default=scan_tris_default())
+    s.add_argument("--worlds", type=Path, default=SCAN_WORLDS)
+    s.add_argument("--source", default="spaitial-echo-3-mesh")
+    s.add_argument("--license", default="own capture")
+    s.add_argument("--description")
+    s.add_argument("--out", type=Path, default=SCANS)
+    s.add_argument("--overwrite", action="store_true")
+    s.set_defaults(func=cmd_scan_import)
+    s = sub.add_parser("scan-quote"); s.add_argument("frames", type=int); s.set_defaults(func=cmd_scan_quote)
+    s = sub.add_parser("scan-submit")
+    s.add_argument("zip_url", help="presigned https URL of the capture ZIP (Range support, >= 2.5 h)")
+    s.add_argument("--frames", type=int, required=True)
+    s.add_argument("--title", required=True)
+    s.add_argument("--max-credits", type=int, required=True, help="hard cap for this scan (100 credits = $1)")
+    s.add_argument("--confirm-spend", action="store_true")
+    s.set_defaults(func=cmd_scan_submit)
+    s = sub.add_parser("scan-fetch"); s.add_argument("request_id"); s.set_defaults(func=cmd_scan_fetch)
 
     args = p.parse_args(argv)
     return args.func(args) or 0

@@ -12,6 +12,9 @@ UsdPhysics USD (ProjectSim ───► usd_import ─────────�
  procedural, HF samples)       (links, joints, inertia, textures)   └─► acceptance (drop_test in headless gz)
 ```
 
+Whole environments (room, workshop, warehouse scans) have their own entry
+point: see [scanned_environments.md](scanned_environments.md).
+
 ## Verified facts this design depends on
 
 | Fact | How it was established |
