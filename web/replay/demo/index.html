@@ -1538,6 +1538,8 @@ function finishLaunch() {
 }
 
 function launchSelected(guided) {
+  // A recorded mission started from the menu mid-flight ends manual flight.
+  if (typeof FlyMode !== 'undefined' && FlyMode.active) FlyMode.leave();
   const mission = MISSIONS.find(m => m.id === selectedMissionId) || MISSIONS[0];
   flightStarted = true;
   introShowing = false;

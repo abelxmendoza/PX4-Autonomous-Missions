@@ -189,6 +189,9 @@ const FlyMode = (() => {
   window.addEventListener('blur', () => {
     if (!active) return;
     held.clear();
+    // Centre the sticks too: ramping them back would leave them past the
+    // override threshold for several frames and undo the HOLD below.
+    sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
     armHeld = 0;
     if (state && state.mode === 'POSCTL') {
       state = requestMode(state, 'HOLD');
@@ -254,9 +257,13 @@ const FlyMode = (() => {
     }
   }
 
-  function exit() {
+  // Leave fly mode without opening the mission picker: used when a recorded
+  // mission is launched from the header's Missions menu mid-flight.
+  function leave() {
+    if (!active) return;
     active = false;
     held.clear();
+    sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
     document.body.classList.remove('fly-mode');
     setSourceLabel(false);
     panel.hidden = true;
@@ -267,6 +274,10 @@ const FlyMode = (() => {
     fenceBox.visible = el('toggleFence').checked;
     viewMode = IS_MOBILE ? VIEW_MAP : VIEW_ORBIT;
     applyViewMode();
+  }
+
+  function exit() {
+    leave();
     updateFrame(0, true);
     openMissionPicker();
   }
@@ -274,6 +285,12 @@ const FlyMode = (() => {
   function tick(dt) {
     if (!state) return;
     const now = performance.now();
+    // The mission menu is open over the flight: hover and ignore the keys.
+    if (!missionPicker.hidden) {
+      held.clear();
+      sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
+      if (state.mode === 'POSCTL') state = requestMode(state, 'HOLD');
+    }
     // The arm hold runs on the wall clock so a slow frame rate cannot
     // stretch it, and a dropped keyup cannot leave it half-armed.
     if (held.has('Space') && state.mode === 'DISARMED') {
@@ -320,6 +337,6 @@ const FlyMode = (() => {
     get active() { return active; },
     get state() { return state; },
     camera: chaseCam,
-    enter, exit, tick, cycleView,
+    enter, exit, leave, tick, cycleView,
   };
 })();
