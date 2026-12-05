@@ -39,7 +39,7 @@ Plotting an existing telemetry CSV (no PX4 connection required):
 
 ```bash
 source .venv-mac/bin/activate
-python3 plot_flight.py <path-to-csv>
+python3 examples/mavsdk/plot_flight.py <path-to-csv>
 ```
 
 ## What still needs the Linux box
