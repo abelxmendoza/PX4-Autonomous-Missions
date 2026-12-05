@@ -202,6 +202,15 @@
     border-radius:2px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.55);
     animation:card-in .4s both;}
   .story-panel[hidden]{display:none;}
+  /* Between phone and wide desktop the centred card runs under the
+     telemetry HUD on the right (seen at 800-1180px). Pin it to the left
+     and size it to the space the HUD leaves (HUD 260px + 18px margin). */
+  @media(min-width:761px) and (max-width:1199px){
+    .story-panel{left:16px;right:auto;margin:0;width:min(560px, calc(100vw - 310px));}
+  }
+  @media(min-width:761px) and (max-width:900px){
+    .story-panel{width:min(560px, calc(100vw - 274px));}
+  }
   .story-eyebrow{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
   .story-eyebrow span{color:var(--amber);font:800 9px var(--mono);letter-spacing:.18em;text-transform:uppercase;}
   .story-exit{background:none;border:none;color:var(--muted);font:700 10px var(--mono);min-height:0;

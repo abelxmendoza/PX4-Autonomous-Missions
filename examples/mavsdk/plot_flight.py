@@ -9,7 +9,8 @@ import os
 import matplotlib.pyplot as plt
 import pandas as pd
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# Repository root: flight logs are written there by the mission scripts and run_demo.sh.
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def parse_args():

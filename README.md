@@ -27,9 +27,9 @@ flowchart LR
 | Measured engineering result | Evidence |
 | --- | --- |
 | Fresh recovery flight: **641 samples**, **2 reassignments**, **8.095491 m** minimum horizontal separation against a **2.5 m** requirement | [Report](evidence/swarm/golden_report.json) · [raw log](evidence/swarm/golden_recovery.jsonl.gz) |
-| **26 catalog requirements**, mapped to 19 single-vehicle verifier checks (incl. stereo/IMU fusion, velocity PID, loss-of-control) and cooperative acceptance behavior | [Requirements](docs/REQUIREMENTS.md) · [verification matrix](docs/verification_matrix.md) |
+| **26 original catalog requirements** (the newer registry below tracks 35), mapped to 19 single-vehicle verifier checks (incl. stereo/IMU fusion, velocity PID, loss-of-control) and cooperative acceptance behavior | [Requirements](docs/REQUIREMENTS.md) · [verification matrix](docs/verification_matrix.md) |
 | **9 curated cases**: 7 SITL recordings (two are live stereo flights pinned as expected failures) and 2 kinematic before/after traces; all expected outcomes reproduced | [Evidence manifest](evidence/manifest.json) |
-| **937 Python tests passed with ROS in the October 16 run**; newer consolidation results are recorded separately; C++ CTest checks shared golden vectors | [Dated results and scope](docs/consolidation_20261020.md) |
+| **979 ROS-free Python tests pass** on a clean install (`make test-fast`, December 2026); **937 passed with ROS in the October 16 run**; C++ CTest checks shared golden vectors | [Dated results and scope](docs/consolidation_20261020.md) |
 | **2 documented defects**: premature task completion and dropped terminal replay evidence | [Coordinator case study](docs/case_studies/swarm-endpoint-acceptance.md) · [replay boundary case](docs/case_studies/replay-terminal-sample.md) |
 
 **Why verification matters:** two recovery tests reported COMPLETE while the drone had only passed within about 0.8–0.9 m of task points. Position-based verification rejected them. The coordinator now requires a closer endpoint visit; the original tests pass unchanged, and the preserved faulty recording must still fail.
@@ -43,7 +43,7 @@ Beyond the autonomy stack, the repository is a firmware-validation harness. Each
 | Piece | What it is | Docs |
 | --- | --- | --- |
 | **CI** | GitHub Actions: ROS-free unit tests, replay/fault/requirement validation with JUnit and report artifacts, C++ CMake/CTest, blocking ROS 2 job. `make ci` reproduces it locally | [CI.md](docs/CI.md) |
-| **Requirement registry** | 35 requirements (EST/CTRL/SAFE/COMMS/RECOVERY/HIL) evaluated into JSON + Markdown with Requirement -> Test -> Evidence -> Result. No evidence, no PASS; 3 are declared known-open and fail | [REQUIREMENTS.md](docs/REQUIREMENTS.md) |
+| **Requirement registry** | 35 requirements (EST/CTRL/SAFE/COMMS/RECOVERY/HIL; supersedes the 26-entry catalog, which is kept for traceability) evaluated into JSON + Markdown with Requirement -> Test -> Evidence -> Result. No evidence, no PASS; 3 are declared known-open and fail | [REQUIREMENTS.md](docs/REQUIREMENTS.md) |
 | **Fault injection** | YAML scenarios (VO dropout, delay, jitter, corruption, frozen sensors, estimator reset, MAVLink loss, disconnect) with per-fault expected/observed/recovery evidence. Found and fixed a frozen-VO acceptance bug | [FAULT_INJECTION.md](docs/FAULT_INJECTION.md) |
 | **Vehicle abstraction** | `VehicleInterface` over simulation, PX4 SITL (verified live) and PX4 hardware (mock only, telemetry-only by default) | [HIL_ARCHITECTURE.md](docs/HIL_ARCHITECTURE.md) |
 | **Comms** | MAVLink v2 codec byte-checked against pymavlink and a C++ port, serial/UDP transports, link supervision, I2C/SPI mocks | [HIL_ARCHITECTURE.md](docs/HIL_ARCHITECTURE.md) |
