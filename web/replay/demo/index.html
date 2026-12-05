@@ -103,8 +103,45 @@
   .mission-care{display:none;}
   .mission-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:12px 18px;margin-top:18px;}
   .mission-actions .primary{min-height:52px;padding:0 22px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;}
-  #missionFree{background:none;border:none;color:var(--muted);min-height:0;text-transform:uppercase;letter-spacing:.08em;}
-  #missionFree:hover{color:var(--amber);background:none;transform:none;}
+  #missionFree{background:rgba(255,181,71,.08);border:1px solid var(--amber);color:var(--amber);text-transform:uppercase;letter-spacing:.08em;}
+  #missionFree:hover{background:var(--amber);color:var(--ink);}
+
+  /* Fly mode: manual flight with the browser flight model (fly-mode.js).
+     The replay transport and telemetry HUD belong to recorded flights, so
+     they step aside while the pilot panel is up. */
+  body.fly-mode .transport, body.fly-mode #hudPanel, body.fly-mode #hudToggle,
+  body.fly-mode #hudScrim, body.fly-mode #storyResume, body.fly-mode .hint{display:none!important;}
+  body.fly-mode .decision{bottom:24px;top:auto;}
+  .fly-panel{position:fixed;top:118px;right:18px;width:260px;max-height:calc(100dvh - 140px);overflow-y:auto;z-index:15;
+    display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--panel);border:1px solid var(--panel-b);
+    border-top:2px solid var(--amber);border-radius:2px;font:11px/1.45 var(--mono);color:var(--text);backdrop-filter:blur(14px);}
+  .fly-panel[hidden]{display:none;}
+  .live-pill.sim{color:var(--amber);border-color:var(--amber);}
+  .fly-badge{align-self:flex-start;padding:3px 8px;border:1px solid var(--amber);color:var(--amber);font:800 9px var(--mono);letter-spacing:.14em;text-transform:uppercase;}
+  .fly-mode-row{display:flex;justify-content:space-between;align-items:baseline;}
+  .fly-mode{font:800 18px var(--display);letter-spacing:-.01em;color:var(--mint);}
+  .fly-mode[data-mode="DISARMED"]{color:var(--muted);}
+  .fly-mode[data-mode="LAND"],.fly-mode[data-mode="HOLD"]{color:var(--amber);}
+  .fly-preset{color:var(--muted);text-transform:uppercase;letter-spacing:.12em;font-size:9px;}
+  .fly-arm{position:relative;height:26px;border:1px solid var(--line);overflow:hidden;}
+  .fly-arm[hidden]{display:none;}
+  .fly-arm-bar{position:absolute;inset:0 auto 0 0;width:0;background:rgba(105,247,205,.25);}
+  .fly-arm span{position:relative;display:block;text-align:center;line-height:24px;color:var(--text);}
+  .fly-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+  .fly-grid div{padding:7px 8px;border:1px solid var(--line);background:rgba(105,247,205,.035);}
+  .fly-grid span{display:block;color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.08em;}
+  .fly-grid b{display:block;margin-top:3px;font:800 13px var(--mono);font-variant-numeric:tabular-nums;}
+  .fly-buttons{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+  .fly-buttons button,.fly-exit{min-height:34px;font-size:10px;}
+  .fly-keys summary{cursor:pointer;color:var(--mint);font:750 9px var(--mono);text-transform:uppercase;letter-spacing:.16em;}
+  .fly-keys dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:8px 0 0;}
+  .fly-keys dt{color:var(--text);font-weight:700;}.fly-keys dd{margin:0;color:var(--muted);}
+  .fly-note{margin:0;color:var(--amber);}
+  @media(max-width:760px){
+    .fly-panel{top:auto;bottom:12px;right:12px;left:12px;width:auto;max-height:46dvh;}
+    .fly-keys{display:none;}
+    body.fly-mode .decision{display:none!important;}  /* the pilot panel shows the mode */
+  }
   body.menu-open .hud,
   body.menu-open .transport,
   body.menu-open .story-panel,
@@ -418,7 +455,7 @@
   <div id="storyPanel" class="story-panel" hidden>
     <div class="story-eyebrow">
       <span id="storyProgress">Why this matters</span>
-      <button type="button" id="storyExit" class="story-exit">Fly it yourself</button>
+      <button type="button" id="storyExit" class="story-exit">Hide guide</button>
     </div>
     <p id="storyCare" class="story-care">A video cannot show whether the software made a safe decision. This is the recorded flight, and the caption says what it is proving.</p>
     <h2 id="storyTitle" class="story-title">One drone fails. The other finishes the job.</h2>
@@ -578,6 +615,8 @@
 <script src="../gazebo-world.js"></script>
 <script src="../gazebo-scene.js"></script>
 <script src="../swarm-replay.js"></script>
+<script src="../flight-model.js"></script>
+<script src="../flight-input.js"></script>
 <script>
 'use strict';
 
@@ -679,9 +718,11 @@ const VIEW_MAP = 'map';
 const VIEW_CAM = 'cam';
 let viewMode = IS_MOBILE ? VIEW_MAP : VIEW_ORBIT;
 let fpvCamera;
+const VIEW_CHASE = 'chase'; // fly mode only: follows behind the drone
 function activeCamera() {
   if (viewMode === VIEW_MAP) return orthoCamera;
   if (viewMode === VIEW_CAM) return fpvCamera;
+  if (viewMode === VIEW_CHASE) return FlyMode.camera;
   return camera;
 }
 function activeControls() {
@@ -1527,7 +1568,7 @@ function launchSelected(guided) {
 }
 
 document.getElementById('missionStart').addEventListener('click', () => launchSelected(true));
-document.getElementById('missionFree').addEventListener('click', () => launchSelected(false));
+document.getElementById('missionFree').addEventListener('click', () => FlyMode.enter());
 
 function enterStoryMode() {
   showGuide(true);
@@ -1833,7 +1874,13 @@ function animate() {
     deniedFill.material.opacity = gpsDeniedInside ? 0.34 : 0.16;
     deniedEdges.material.opacity = gpsDeniedInside ? 1.0 : 0.85;
   }
-  if (playing && rows.length) {
+  if (typeof FlyMode !== 'undefined' && FlyMode.active) {
+    if (!animate._last) animate._last = now;
+    // Up to 0.1 s per frame keeps the flight in real time down to 10 fps.
+    const dt = Math.min(0.1, now - animate._last);
+    animate._last = now;
+    FlyMode.tick(dt);
+  } else if (playing && rows.length) {
     // Use real frame delta so playback stays correct when raf drops below 60fps.
     if (!animate._last) animate._last = now;
     const dt = Math.min(0.05, now - animate._last);
@@ -1887,13 +1934,16 @@ function applyViewMode() {
   controls.enabled = viewMode === VIEW_ORBIT;
   orthoControls.enabled = viewMode === VIEW_MAP;
   if (overlay) overlay.hidden = viewMode !== VIEW_CAM;
-  btn.textContent = viewMode === VIEW_MAP
+  btn.textContent = viewMode === VIEW_CHASE
     ? '🎥 Camera'
+    : viewMode === VIEW_MAP
+    ? (typeof FlyMode !== 'undefined' && FlyMode.active ? '🚁 Chase' : '🎥 Camera')
     : viewMode === VIEW_CAM
       ? '👁 Orbit'
       : '🗺 Top-Down';
 }
 document.getElementById('btnView').addEventListener('click', () => {
+  if (typeof FlyMode !== 'undefined' && FlyMode.active) { FlyMode.cycleView(); return; }
   viewMode = viewMode === VIEW_ORBIT ? VIEW_MAP
     : viewMode === VIEW_MAP ? VIEW_CAM
       : VIEW_ORBIT;
@@ -1996,5 +2046,6 @@ if (window.ResizeObserver && transportEl) {
   new ResizeObserver(syncTransportHeight).observe(transportEl);
 }
 </script>
+<script src="../fly-mode.js"></script>
 </body>
 </html>
