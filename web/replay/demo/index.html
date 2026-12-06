@@ -1413,7 +1413,6 @@ function loadMission(m, onLoaded) {
     });
 }
 
-loadMission(MISSIONS[0]);
 
 // parseCsv() is defined in lib.js (shared with the test suite).
 
@@ -2049,5 +2048,12 @@ if (window.ResizeObserver && transportEl) {
 }
 </script>
 <script src="../fly-mode.js"></script>
+<script>
+if (new URLSearchParams(window.location.search).get('mode') === 'fly') {
+  FlyMode.enter();
+} else {
+  loadMission(MISSIONS[0]);
+}
+</script>
 </body>
 </html>

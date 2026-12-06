@@ -54,6 +54,13 @@ describe('site links', () => {
     for (const t of truth.targets) expect(existsSync(join(SITE, `search-demo/markers/aruco_${t.id}.png`))).toBe(true);
   });
 
+  it('the homepage links directly to manual flight in the demo', () => {
+    const home = readFileSync(join(SITE, 'index.html'), 'utf8');
+    const demo = readFileSync(join(SITE, 'demo/index.html'), 'utf8');
+    expect(home).toContain('href="/demo/?mode=fly"');
+    expect(demo).toMatch(/get\('mode'\) === 'fly'\) \{\s*FlyMode\.enter\(\)/);
+  });
+
   it('the homepage groups replays and evidence and marks its brand link current', () => {
     const html = readFileSync(join(SITE, 'index.html'), 'utf8');
     const replays = html.match(/<section id="replays"[\s\S]*?<\/section>/)?.[0] ?? '';

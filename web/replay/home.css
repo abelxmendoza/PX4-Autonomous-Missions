@@ -62,13 +62,14 @@ nav a, footer a { display: inline-flex; align-items: center; gap: .3rem; min-hei
 h1 { margin-block: .65rem 1rem; font-size: clamp(3.1rem, 8vw, 7rem); line-height: .91; letter-spacing: -.073em; }
 h1 span { color: var(--accent); }
 .intro { max-width: 27ch; color: #dde5e8; font-size: clamp(1rem, 2vw, 1.2rem); }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.15rem; margin-top: 1.5rem; }
+.secondary { display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; font-weight: 650; }
 .primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 1rem;
   min-height: 48px;
-  margin-top: 1.5rem;
   padding: .65rem 1.15rem;
   border-radius: .7rem;
   background: var(--accent);
