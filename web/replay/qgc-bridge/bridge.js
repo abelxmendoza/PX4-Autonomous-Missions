@@ -93,7 +93,9 @@ function geo(s) {
 function px4Mode(s) {
   switch (s.mode) {
     case 'TAKEOFF': return M.px4CustomMode(M.PX4_MAIN.AUTO, M.PX4_AUTO.TAKEOFF);
-    case 'HOLD': return M.px4CustomMode(M.PX4_MAIN.AUTO, M.PX4_AUTO.LOITER);
+    case 'HOLD':
+    case 'GOTO':   // PX4 flies a reposition in Hold (Loiter)
+      return M.px4CustomMode(M.PX4_MAIN.AUTO, M.PX4_AUTO.LOITER);
     case 'LAND': return M.px4CustomMode(M.PX4_MAIN.AUTO, M.PX4_AUTO.LAND);
     default: return M.px4CustomMode(M.PX4_MAIN.POSCTL);
   }

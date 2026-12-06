@@ -59,6 +59,9 @@ const FLIGHT_LIMITS = {
   takeoffSpeed: 1.5,          // m/s, MPC_TKO_SPEED
   landSpeed: 0.7,             // m/s, MPC_LAND_SPEED default
   bodyRadius: 0.45,           // m, collision radius around the airframe
+  gotoSpeed: 8,               // m/s at the sport preset, a clicked go-to (scaled by the preset)
+  gotoClearance: 1.2,         // m above the tallest roof on a go-to's straight path
+  arriveRadius: 0.35,         // m: a go-to has arrived inside this, at low speed
 };
 
 // Controller gains. Position and velocity loops use PX4's defaults
@@ -82,7 +85,7 @@ const SPEED_PRESETS = [
   { name: 'sport', scale: 1.0 },
 ];
 
-const MODES = ['DISARMED', 'TAKEOFF', 'POSCTL', 'HOLD', 'LAND'];
+const MODES = ['DISARMED', 'TAKEOFF', 'POSCTL', 'HOLD', 'LAND', 'GOTO'];
 
 // ---- small vector and quaternion helpers ([w, x, y, z], body to NED) -------
 
@@ -338,7 +341,30 @@ function updateSetpoints(s, ctl, sticks, dt, limits, scale) {
   }
   const before = ctl.vsp.slice();
   ctl.accFF = [0, 0, 0];
-  if (hStick) {
+  let gotoYawRate = 0;
+  if (s.mode === 'GOTO' && s.goto) {
+    // Go-to (PX4's reposition): climb first if the path needs it, then fly a
+    // straight line at cruise speed, slowing so the drone can stop on the
+    // point, and turn to face the direction of travel.
+    const g = s.goto;
+    ctl.lockXY = null;
+    ctl.lockZ = -g.alt;
+    const dn = g.north - pos[0], de = g.east - pos[1];
+    const d = Math.hypot(dn, de);
+    const climbing = g.climbFirst && s.alt < g.alt - 0.4;
+    const vcruise = Math.min(limits.gotoSpeed * scale, vmaxH);
+    const brake = Math.sqrt(2 * 0.5 * limits.maxHorizontalAccel * d);
+    const v = climbing || d < 1e-6 ? 0 : Math.min(vcruise, brake, GAINS.posXY * d + 0.2);
+    const tn = d < 1e-6 ? 0 : v * dn / d, te = d < 1e-6 ? 0 : v * de / d;
+    ctl.vsp[0] = slew(ctl.vsp[0], tn, aH);
+    ctl.vsp[1] = slew(ctl.vsp[1], te, aH);
+    ctl.accFF[0] = (ctl.vsp[0] - before[0]) / dt;
+    ctl.accFF[1] = (ctl.vsp[1] - before[1]) / dt;
+    if (d > 2) {
+      const err = wrapAngle(Math.atan2(de, dn) - ctl.yawSp);
+      gotoYawRate = clamp(1.5 * err, -limits.maxYawRate, limits.maxYawRate);
+    }
+  } else if (hStick) {
     ctl.lockXY = null;
     ctl.vsp[0] = slew(ctl.vsp[0], cmd.vn, aH);
     ctl.vsp[1] = slew(ctl.vsp[1], cmd.ve, aH);
@@ -381,7 +407,7 @@ function updateSetpoints(s, ctl, sticks, dt, limits, scale) {
   }
 
   // Yaw: the stick commands a rate; the setpoint integrates it.
-  const yawRate = manual ? cmd.yawRate : 0;
+  const yawRate = manual ? cmd.yawRate : gotoYawRate;
   ctl.yawSp = wrapAngle(ctl.yawSp + yawRate * dt);
   return yawRate;
 }
@@ -631,6 +657,17 @@ function stepFlight(state, sticks, dt, world = {}, opts = {}) {
     next.roll = next.pitch = 0;
     events.push({ type: 'landed' });
   }
+  if (state.mode === 'GOTO' && next.goto) {
+    const g = next.goto;
+    if (Math.hypot(g.north - next.north, g.east - next.east) < limits.arriveRadius
+        && Math.hypot(next.vn, next.ve) < 0.4) {
+      next.mode = 'HOLD';
+      next.ctl.lockXY = [g.north, g.east];
+      next.ctl.lockZ = -g.alt;
+      next.goto = null;
+      events.push({ type: 'arrived' });
+    }
+  }
   if (state.mode === 'TAKEOFF' && next.alt >= limits.takeoffAltitude - 0.1) {
     next.mode = 'POSCTL';
     next.ctl.velInt[2] = 0;   // the climb's integrator would overshoot the hold
@@ -642,7 +679,8 @@ function stepFlight(state, sticks, dt, world = {}, opts = {}) {
 // Mode requests from the pilot. Returns the new state, or the same state
 // when the request is not allowed in the current mode.
 function requestMode(state, mode) {
-  if (!MODES.includes(mode)) return state;
+  if (!MODES.includes(mode) || mode === 'GOTO') return state;   // GOTO: use requestGoto
+  state = state.goto ? { ...state, goto: null } : state;
   if (mode === 'TAKEOFF') {
     if (state.mode !== 'DISARMED') return state;
     const ctl = freshController(state.yaw);
@@ -660,11 +698,52 @@ function requestMode(state, mode) {
   return { ...state, mode };
 }
 
+// Plan a go-to: the clicked ground point, kept inside the fence, at the
+// current altitude, or higher when a building stands on the straight path
+// (or under the point itself). Returns {north, east, alt, climbFirst, over}.
+function planGoto(state, north, east, world = {}, limits = FLIGHT_LIMITS) {
+  const fence = world.fence;
+  const m = 0.5;
+  if (fence) {
+    north = clamp(north, fence.nMin + m, fence.nMax - m);
+    east = clamp(east, fence.eMin + m, fence.eMax - m);
+  }
+  const startAlt = Math.max(state.alt, limits.takeoffAltitude);
+  let alt = startAlt;
+  let over = null;
+  const len = Math.hypot(north - state.north, east - state.east);
+  const steps = Math.max(1, Math.ceil(len / 0.25));
+  const pad = limits.bodyRadius + 0.5;
+  for (const ob of world.obstacles || []) {
+    const top = ob.h + ((ob.roof && ob.roof.h) || 0);
+    if (top + limits.gotoClearance <= alt) continue;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const n = state.north + (north - state.north) * t;
+      const e = state.east + (east - state.east) * t;
+      if (Math.abs(n - ob.north) < ob.sizeN / 2 + pad && Math.abs(e - ob.east) < ob.sizeE / 2 + pad) {
+        alt = top + limits.gotoClearance;
+        over = ob.name;
+        break;
+      }
+    }
+  }
+  if (fence) alt = Math.min(alt, fence.altMax - 0.3);
+  return { north, east, alt, climbFirst: alt > state.alt + 0.5, over };
+}
+
+// Start a go-to (see planGoto). Only while flying: not disarmed, not
+// landing and not mid take-off.
+function requestGoto(state, target) {
+  if (!target || !['POSCTL', 'HOLD', 'GOTO'].includes(state.mode)) return state;
+  return { ...state, mode: 'GOTO', goto: { ...target }, ctl: { ...state.ctl, lockXY: null } };
+}
+
 // Pilot stick handling on top of the mode: in HOLD or TAKEOFF, pushing the
 // sticks past the threshold hands control back to the pilot (POSCTL).
 function applyStickOverride(state, sticks) {
-  if ((state.mode === 'HOLD' || state.mode === 'TAKEOFF') && sticksActive(sticks)) {
-    return { ...state, mode: 'POSCTL' };
+  if ((state.mode === 'HOLD' || state.mode === 'TAKEOFF' || state.mode === 'GOTO') && sticksActive(sticks)) {
+    return { ...state, mode: 'POSCTL', goto: null };
   }
   return state;
 }
@@ -674,5 +753,6 @@ if (typeof module !== 'undefined' && module.exports) {
     GRAVITY, AIRFRAME, FLIGHT_LIMITS, GAINS, SPEED_PRESETS, MODES,
     createDroneState, sticksToVelocity, sticksActive, stepFlight,
     requestMode, applyStickOverride, wrapAngle, allocate, quatToEuler,
+    planGoto, requestGoto,
   };
 }

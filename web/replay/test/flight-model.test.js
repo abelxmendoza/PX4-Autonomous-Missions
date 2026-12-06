@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   FLIGHT_LIMITS, AIRFRAME, GRAVITY, allocate, createDroneState, sticksToVelocity, sticksActive, stepFlight,
-  requestMode, applyStickOverride, wrapAngle,
+  requestMode, applyStickOverride, wrapAngle, planGoto, requestGoto,
 } from '../flight-model.js';
 import {
   sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S, STICK_KEYS, ACTION_KEYS,
@@ -235,5 +235,54 @@ describe('fly-mode keys', () => {
     for (const code of [...Object.keys(STICK_KEYS), ...Object.keys(ACTION_KEYS)]) {
       expect(listed.has(code), code).toBe(true);
     }
+  });
+});
+
+describe('click-to-go (GOTO)', () => {
+  const FENCE = { nMin: -5, nMax: 55, eMin: -23, eMax: 17, altMax: 12 };
+  const WALL = { name: 'OB1', north: 10, east: 0, sizeN: 2, sizeE: 6, h: 5 };
+
+  it('flies to the clicked point, stops on it and holds there', () => {
+    let s = airborne();
+    const target = planGoto(s, 15, 8, { fence: FENCE });
+    s = requestGoto(s, target);
+    expect(s.mode).toBe('GOTO');
+    const r = fly(s, CENTRE, 14, { fence: FENCE }, { scale: 0.6 });
+    expect(r.events.some(e => e.type === 'arrived')).toBe(true);
+    expect(r.state.mode).toBe('HOLD');
+    expect(Math.hypot(r.state.north - 15, r.state.east - 8)).toBeLessThan(0.4);
+    expect(r.state.alt).toBeCloseTo(2.5, 0);
+    // It turned to face the way it flew.
+    expect(Math.abs(wrapAngle(r.state.yaw - Math.atan2(8, 15)))).toBeLessThan(0.15);
+  });
+
+  it('climbs over a building on the way instead of hitting it', () => {
+    let s = airborne();
+    const target = planGoto(s, 20, 0, { fence: FENCE, obstacles: [WALL] });
+    expect(target.over).toBe('OB1');
+    expect(target.alt).toBeGreaterThan(WALL.h + 1);
+    const r = fly(requestGoto(s, target), CENTRE, 20, { fence: FENCE, obstacles: [WALL] }, { scale: 0.6 });
+    expect(r.events.some(e => e.type === 'contact')).toBe(false);
+    expect(r.state.mode).toBe('HOLD');
+    expect(r.state.north).toBeCloseTo(20, 0);
+  });
+
+  it('keeps the point inside the fence and refuses while disarmed', () => {
+    const s = airborne();
+    const t = planGoto(s, 200, -200, { fence: FENCE });
+    expect(t.north).toBeLessThanOrEqual(FENCE.nMax);
+    expect(t.east).toBeGreaterThanOrEqual(FENCE.eMin);
+    const ground = createDroneState();
+    expect(requestGoto(ground, t).mode).toBe('DISARMED');
+  });
+
+  it('hands control back to the pilot when a stick moves, and HOLD cancels it', () => {
+    const s = requestGoto(airborne(), { north: 20, east: 0, alt: 2.5, climbFirst: false });
+    const taken = applyStickOverride(s, { ...CENTRE, forward: 1 });
+    expect(taken.mode).toBe('POSCTL');
+    expect(taken.goto).toBeNull();
+    const held = requestMode(s, 'HOLD');
+    expect(held.mode).toBe('HOLD');
+    expect(held.goto).toBeNull();
   });
 });
