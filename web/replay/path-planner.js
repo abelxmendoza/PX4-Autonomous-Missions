@@ -37,21 +37,41 @@ function makeMap(opts) {
   const boxes = blockingBoxes(o.obstacles, o.alt || 0, o);
   const rows = Math.max(1, Math.floor((nMax - nMin) / o.cell) + 1);
   const cols = Math.max(1, Math.floor((eMax - eMin) / o.cell) + 1);
-  function freePoint(n, e) {
+  function freePoint(n, e, fenceOnly) {
     if (n < nMin - 1e-9 || n > nMax + 1e-9 || e < eMin - 1e-9 || e > eMax + 1e-9) return false;
+    if (fenceOnly) return true;
     for (const b of boxes) if (n > b.n0 && n < b.n1 && e > b.e0 && e < b.e1) return false;
     return true;
   }
+  // Rasterise: every cell inside the fence is free, then clear out each box.
   const free = new Uint8Array(rows * cols);
   for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) free[r * cols + c] = freePoint(nMin + r * o.cell, eMin + c * o.cell) ? 1 : 0;
+    for (let c = 0; c < cols; c++) free[r * cols + c] = freePoint(nMin + r * o.cell, eMin + c * o.cell, true) ? 1 : 0;
+  }
+  for (const b of boxes) {
+    const r0 = Math.max(0, Math.floor((b.n0 - nMin) / o.cell)), r1 = Math.min(rows - 1, Math.ceil((b.n1 - nMin) / o.cell));
+    const c0 = Math.max(0, Math.floor((b.e0 - eMin) / o.cell)), c1 = Math.min(cols - 1, Math.ceil((b.e1 - eMin) / o.cell));
+    for (let r = r0; r <= r1; r++) {
+      const n = nMin + r * o.cell;
+      if (!(n > b.n0 && n < b.n1)) continue;
+      for (let c = c0; c <= c1; c++) {
+        const e = eMin + c * o.cell;
+        if (e > b.e0 && e < b.e1) free[r * cols + c] = 0;
+      }
+    }
   }
   const toCell = (n, e) => [
     Math.min(rows - 1, Math.max(0, Math.round((n - nMin) / o.cell))),
     Math.min(cols - 1, Math.max(0, Math.round((e - eMin) / o.cell))),
   ];
   const toPoint = (r, c) => ({ north: nMin + r * o.cell, east: eMin + c * o.cell });
-  return { o, rows, cols, free, freePoint, toCell, toPoint, boxes };
+  // Grid lookup: much faster than testing every box, for line-of-sight checks.
+  function freeAt(n, e) {
+    if (n < nMin - o.cell / 2 || n > nMax + o.cell / 2 || e < eMin - o.cell / 2 || e > eMax + o.cell / 2) return false;
+    const [r, c] = toCell(n, e);
+    return free[r * cols + c] === 1;
+  }
+  return { o, rows, cols, free, freePoint, freeAt, toCell, toPoint, boxes };
 }
 
 // True when the straight segment a-b stays in free space. A start that is
@@ -60,10 +80,10 @@ function makeMap(opts) {
 function clearLine(map, a, b) {
   const len = Math.hypot(b.north - a.north, b.east - a.east);
   const steps = Math.max(1, Math.ceil(len / 0.2));
-  let leaving = !map.freePoint(a.north, a.east);
+  let leaving = !map.freeAt(a.north, a.east);
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const ok = map.freePoint(a.north + (b.north - a.north) * t, a.east + (b.east - a.east) * t);
+    const ok = map.freeAt(a.north + (b.north - a.north) * t, a.east + (b.east - a.east) * t);
     if (leaving) {
       if (ok) { leaving = false; continue; }
       if (t * len > map.o.clearance + 0.25) return false;   // that is through the wall, not away from it
@@ -197,8 +217,8 @@ function planPath(start, goal, opts = {}) {
   let cur = startPt;
   let i = 0;
   while (i < raw.length) {
-    let j = raw.length - 1;
-    while (j > i && !clearLine(map, cur, raw[j])) j--;
+    let j = i;
+    while (j + 1 < raw.length && clearLine(map, cur, raw[j + 1])) j++;
     points.push(raw[j]);
     cur = raw[j];
     i = j + 1;

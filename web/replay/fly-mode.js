@@ -52,6 +52,18 @@ const FlyMode = (() => {
     <div class="fly-sticks" title="Live stick positions (RC Mode 2)">
       <div><i id="flyStickL"></i></div><span>Sticks</span><div><i id="flyStickR"></i></div>
     </div>
+    <div class="fly-world">
+      <div class="fly-world-pick" role="group" aria-label="World">
+        <button type="button" data-world="course" class="on">Course</button>
+        <button type="button" data-world="maze">Maze</button>
+        <button type="button" data-world="forest">Forest</button>
+      </div>
+      <div class="fly-world-row">
+        <button type="button" data-fly="fog" id="flyFogBtn">Fog of war <kbd>F</kbd></button>
+        <button type="button" data-fly="newworld" id="flyNewBtn">New map <kbd>N</kbd></button>
+      </div>
+      <div class="fly-explored"><span>Explored</span><i><b id="flyExploredBar"></b></i><em id="flyExplored">—</em></div>
+    </div>
     <div class="fly-qgc" id="flyQgc" data-status="off">
       <span id="flyQgcText"><b>QGroundControl</b> · not connected</span>
       <button type="button" data-fly="qgc" id="flyQgcBtn">Connect QGC</button>
@@ -75,6 +87,8 @@ const FlyMode = (() => {
   if (IS_MOBILE) el('flyTouchNote').hidden = false;
 
   panel.addEventListener('click', e => {
+    const w = e.target.closest('[data-world]');
+    if (w) { w.blur(); loadWorld(w.dataset.world); return; }
     const btn = e.target.closest('[data-fly]');
     if (!btn) return;
     btn.blur();
@@ -126,6 +140,8 @@ const FlyMode = (() => {
         <span><kbd class="wide">Click</kbd> the ground: the drone plans a path around obstacles, flies there and holds</span>
         <span><kbd class="wide">Shift</kbd>+<kbd class="wide">Click</kbd> add a waypoint to the route</span>
         <span><kbd data-code="KeyT">T</kbd> tabletop view of the whole course</span>
+        <span><kbd data-code="KeyF">F</kbd> fog of war: the map is unknown until the drone has seen it</span>
+        <span><kbd data-code="KeyN">N</kbd> new maze or forest (pick the world in the panel)</span>
         <span><kbd data-code="KeyV">V</kbd> FPV camera window</span>
         <span><kbd data-code="KeyC">C</kbd> main camera: chase · FPV · orbit · map</span>
         <span><kbd data-code="KeyQ">Q</kbd><kbd data-code="KeyE">E</kbd> slower · faster</span>
@@ -248,6 +264,235 @@ const FlyMode = (() => {
     placeDrone();
   }
 
+  // ---- worlds and fog of war -------------------------------------------------------
+  // Three worlds: the recorded obstacle course, a generated maze and a
+  // generated forest (worlds.js). With fog of war on, the map starts dark and
+  // the drone uncovers it with its sensor ring (explore.js); obstacles appear
+  // only once seen, and the planner routes with what is known so far,
+  // replanning when something new blocks the way.
+  let worldKind = 'course';
+  let world = null;               // the generated maze or forest
+  let fogOn = false;
+  let exploration = null;
+  let lastReveal = 0;
+  let mazeStartedAt = 0;
+  let mazeSolved = false;
+  const envGroup = new THREE.Group();
+  scene.add(envGroup);
+  let wallMesh = null, trunkMesh = null, canopyMesh = null;
+  const exitMarker = new THREE.Group();
+  {
+    const mat = new THREE.MeshBasicMaterial({ color: 0x69f7cd, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.8, 48), mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.05;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6, 10), mat);
+    beam.position.y = 3;
+    exitMarker.add(ring, beam);
+    exitMarker.visible = false;
+    scene.add(exitMarker);
+  }
+
+  // The fog: one texel per exploration cell, laid on the ground over the fence.
+  let fogTex = null, fogData = null;
+  const fogPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(FENCE.eMax - FENCE.eMin, FENCE.nMax - FENCE.nMin),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
+  fogPlane.rotation.x = -Math.PI / 2;
+  fogPlane.position.set((FENCE.eMin + FENCE.eMax) / 2, 0.09, -(FENCE.nMin + FENCE.nMax) / 2);
+  fogPlane.renderOrder = 5;
+  fogPlane.visible = false;
+  scene.add(fogPlane);
+
+  const COURSE_EXTRAS = () => [gpsDeniedGroup, typeof nominalRoute !== 'undefined' ? nominalRoute : null,
+    gazeboEnvironment.getObjectByName('course_beacons')].filter(Boolean);
+
+  function plannerWorld() {
+    const obstacles = fogOn && exploration ? knownObstacles(exploration) : activeObstacles;
+    return { obstacles, fence: FENCE };
+  }
+
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+  function buildWorldMeshes() {
+    envGroup.clear();
+    wallMesh = trunkMesh = canopyMesh = null;
+    if (!world) return;
+    const obs = world.obstacles;
+    if (world.kind === 'maze') {
+      wallMesh = new THREE.InstancedMesh(unitBox, new THREE.MeshStandardMaterial({ color: 0x8fa3a8, roughness: 0.8 }), obs.length);
+      wallMesh.castShadow = wallMesh.receiveShadow = true;
+      envGroup.add(wallMesh);
+    } else {
+      trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8), new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 0.9 }), obs.length);
+      canopyMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 9), new THREE.MeshStandardMaterial({ color: 0x1d5a30, roughness: 0.85 }), obs.length);
+      trunkMesh.castShadow = canopyMesh.castShadow = true;
+      envGroup.add(trunkMesh, canopyMesh);
+    }
+    paintWorldMeshes();
+  }
+  const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpP = new THREE.Vector3(), tmpS = new THREE.Vector3();
+  function shown(i) { return !fogOn || !exploration || exploration.found[i] === 1; }
+  function paintWorldMeshes() {
+    if (world) {
+      world.obstacles.forEach((ob, i) => {
+        const on = shown(i);
+        if (wallMesh) {
+          tmpP.set(ob.east, ob.h / 2, -ob.north); tmpS.set(ob.sizeE, ob.h, ob.sizeN);
+          wallMesh.setMatrixAt(i, on ? tmpM.compose(tmpP, tmpQ, tmpS) : hiddenMatrix);
+        } else {
+          const trunkH = ob.h * 0.35;
+          tmpP.set(ob.east, trunkH / 2, -ob.north); tmpS.set(ob.trunk, trunkH, ob.trunk);
+          trunkMesh.setMatrixAt(i, on ? tmpM.compose(tmpP, tmpQ, tmpS) : hiddenMatrix);
+          const ch = ob.h - trunkH * 0.7;
+          tmpP.set(ob.east, ob.h - ch / 2, -ob.north); tmpS.set(ob.canopy * 0.8, ch, ob.canopy * 0.8);
+          canopyMesh.setMatrixAt(i, on ? tmpM.compose(tmpP, tmpQ, tmpS) : hiddenMatrix);
+        }
+      });
+      for (const m of [wallMesh, trunkMesh, canopyMesh]) if (m) m.instanceMatrix.needsUpdate = true;
+    } else {
+      obstacleMeshes.forEach(({ mesh, roof }, i) => {
+        mesh.visible = shown(i);
+        if (roof) roof.visible = shown(i);
+      });
+    }
+    if (world && world.exit) {
+      exitMarker.position.copy(toWorld(world.exit.north, world.exit.east, 0));
+      exitMarker.visible = !fogOn || !exploration || isSeen(exploration, world.exit.north, world.exit.east);
+    } else {
+      exitMarker.visible = false;
+    }
+  }
+
+  function resetFog() {
+    exploration = createExploration(FENCE, activeObstacles);
+    if (!fogTex || fogTex.image.width !== exploration.cols || fogTex.image.height !== exploration.rows) {
+      fogData = new Uint8Array(exploration.cols * exploration.rows * 4);
+      fogTex = new THREE.DataTexture(fogData, exploration.cols, exploration.rows, THREE.RGBAFormat);
+      fogTex.magFilter = fogTex.minFilter = THREE.LinearFilter;
+      fogPlane.material.map = fogTex;
+      fogPlane.material.needsUpdate = true;
+    }
+    for (let i = 0; i < fogData.length; i += 4) { fogData[i] = 4; fogData[i + 1] = 9; fogData[i + 2] = 10; }
+    lastReveal = 0;
+  }
+  function paintFog() {
+    if (!fogTex) return;
+    const st = exploration.state;
+    for (let i = 0; i < st.length; i++) fogData[i * 4 + 3] = st[i] === FOG.VISIBLE ? 0 : st[i] === FOG.SEEN ? 120 : 240;
+    fogTex.needsUpdate = true;
+  }
+
+  function setFog(on, quiet) {
+    fogOn = on;
+    el('flyFogBtn').classList.toggle('on', on);
+    fogPlane.visible = active && on;
+    if (on) { resetFog(); senseNow(); }
+    paintWorldMeshes();
+    paintExplored();
+    if (!quiet) say(on ? '<strong>FOG OF WAR</strong> → the map is unknown; fly to uncover it'
+      : '<strong>FOG OF WAR</strong> → off; the whole map is known');
+  }
+
+  function paintExplored() {
+    const pct = fogOn && exploration ? Math.round(exploredFraction(exploration) * 100) : 100;
+    setText(el('flyExplored'), fogOn ? pct + '%' : 'all');
+    el('flyExploredBar').style.width = pct + '%';
+  }
+
+  // Run the sensor now: uncover cells, show newly found obstacles and
+  // replan if one of them is in the way.
+  function senseNow() {
+    if (!fogOn || !exploration || !state) return;
+    const fresh = reveal(exploration, { north: state.north, east: state.east, alt: Math.max(state.alt, 0.5) });
+    paintFog();
+    paintExplored();
+    if (fresh.length) {
+      paintWorldMeshes();
+      replanIfBlocked(fresh.map(i => exploration.obstacles[i]));
+    } else if (world && world.exit && !exitMarker.visible && isSeen(exploration, world.exit.north, world.exit.east)) {
+      paintWorldMeshes();
+    }
+  }
+
+  function replanIfBlocked(fresh) {
+    const g = state.goto || pendingGoto;
+    if (!g) return;
+    const rest = remaining(g);
+    const margin = limits().bodyRadius + 0.8;
+    let prev = { north: state.north, east: state.east };
+    let blocked = null;
+    for (const p of rest.path) {
+      const len = Math.hypot(p.north - prev.north, p.east - prev.east);
+      for (let t = 0; t <= 1 && !blocked; t += 0.25 / Math.max(len, 0.25)) {
+        const n = prev.north + (p.north - prev.north) * t, e = prev.east + (p.east - prev.east) * t;
+        blocked = fresh.find(ob => obstacleTop(ob) + 1 > g.alt
+          && Math.abs(n - ob.north) < ob.sizeN / 2 + margin && Math.abs(e - ob.east) < ob.sizeE / 2 + margin);
+      }
+      if (blocked) break;
+      prev = p;
+    }
+    if (!blocked) return;
+    const plan = planRoute(state, rest.waypoints, plannerWorld(), limits());
+    if (pendingGoto) pendingGoto = plan;
+    else if (state.goto) { state = requestGoto(state, plan); lastPathDraw = 0; }
+    if (performance.now() > messageUntil - MESSAGE_MS + 1200) {
+      say(`<strong>FOUND ${blocked.name}</strong> → in the way; replanned around it (${plan.length.toFixed(0)} m to go)`);
+    }
+  }
+
+  function loadWorld(kind, seed) {
+    if (!['course', 'maze', 'forest'].includes(kind)) kind = 'course';
+    worldKind = kind;
+    const pad = COURSE_PADS.launch;
+    seed = seed == null ? Math.floor(Math.random() * 1e6) : seed;
+    world = kind === 'maze' ? makeMaze(seed, FENCE, pad) : kind === 'forest' ? makeForest(seed, FENCE, pad) : null;
+    setCourseGeometry(OBSTACLES);
+    if (world) activeObstacles = world.obstacles;
+    FENCE.altMax = world ? world.altMax : 12;
+    obstacleMeshes.forEach(({ mesh, roof }) => { mesh.visible = !world; if (roof) roof.visible = !world; });
+    COURSE_EXTRAS().forEach(o => { o.visible = !world; });
+    panel.querySelectorAll('[data-world]').forEach(b => b.classList.toggle('on', b.dataset.world === kind));
+    el('flyNewBtn').disabled = !world;
+    buildWorldMeshes();
+    pendingGoto = null;
+    resetToPad();
+    mazeStartedAt = 0;
+    mazeSolved = false;
+    setFog(world ? true : fogOn, true);
+    const names = { course: 'OBSTACLE COURSE', maze: 'MAZE', forest: 'FOREST' };
+    const tips = {
+      course: 'the recorded Gazebo course',
+      maze: `find the exit (the green beacon). Walls are ${MAZE.height} m, ceiling ${world ? world.altMax : ''} m: no flying over`,
+      forest: 'trees from 5 to 13 m; climb with W to fly over the short ones',
+    };
+    say(`<strong>${names[kind]}</strong> → ${tips[kind]}${world ? ` · map ${seed}` : ''}`);
+  }
+
+  function unloadWorld() {
+    world = null;
+    worldKind = 'course';
+    envGroup.clear();
+    exitMarker.visible = false;
+    fogPlane.visible = false;
+    fogOn = false;
+    exploration = null;
+    FENCE.altMax = 12;
+    setCourseGeometry(OBSTACLES);
+    obstacleMeshes.forEach(({ mesh, roof }) => { mesh.visible = true; if (roof) roof.visible = true; });
+    COURSE_EXTRAS().forEach(o => { o.visible = true; });
+  }
+
+  function checkMaze(now) {
+    if (!world || world.kind !== 'maze' || mazeSolved || !state) return;
+    if (!mazeStartedAt && state.mode !== 'DISARMED') mazeStartedAt = now;
+    if (Math.hypot(state.north - world.exit.north, state.east - world.exit.east) < 2) {
+      mazeSolved = true;
+      const secs = Math.round((now - (mazeStartedAt || now)) / 1000);
+      say(`<strong>MAZE SOLVED</strong> → in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}, ${exploration ? Math.round(exploredFraction(exploration) * 100) + '% explored' : ''}. N for a new maze`);
+    }
+  }
+
   // ---- click-to-go and routes ------------------------------------------------------
   // Click the ground (in any view, without dragging) and the drone plans a
   // path around the obstacles (path-planner.js), flies it and holds on the
@@ -364,10 +609,10 @@ const FlyMode = (() => {
 
   // Plan to a clicked point. With `append`, add it to the current route.
   function goTo(north, east, append) {
-    const world = { obstacles: activeObstacles, fence: FENCE };
+    const known = plannerWorld();
     const current = (state && state.goto) || pendingGoto;
     const waypoints = append && current ? [...remaining(current).waypoints, { north, east }] : [{ north, east }];
-    const plan = planRoute(state, waypoints, world, limits());
+    const plan = planRoute(state, waypoints, known, limits());
     const last = plan.waypoints[plan.waypoints.length - 1];
     const how = plan.over ? `, climbing to ${plan.alt.toFixed(1)} m to clear ${plan.over}`
       : plan.detour ? ', planned around the obstacles' : '';
@@ -452,6 +697,8 @@ const FlyMode = (() => {
   function act(action) {
     if (action === 'hold' || action === 'land' || action === 'reset') pendingGoto = null;
     if (action === 'camera') { cycleView(); return; }
+    if (action === 'fog') { setFog(!fogOn); return; }
+    if (action === 'newworld') { loadWorld(worldKind === 'course' ? 'maze' : worldKind, Math.floor(Math.random() * 1e6)); return; }
     if (action === 'tabletop') { setView(viewMode === 'table' ? 'chase' : 'table'); return; }
     if (action === 'fpv') { showFpv(!fpvOn); return; }
     if (action === 'guide') { if (guide.hidden) openGuide(); else closeGuide(); return; }
@@ -610,12 +857,14 @@ const FlyMode = (() => {
     fpvCamera.rotation.x = FPV_UPTILT;
     showFpv(fpvOn);
     fpvStartedAt = performance.now();
-    resetToPad();
+    const q = new URLSearchParams(location.search);
+    const seedParam = q.get('seed');
+    loadWorld(q.get('world') || worldKind, seedParam != null ? Number(seedParam) : null);
     viewMode = 'chase';
     updateChaseCamera(true);
     controls.target.copy(drone.position);
     applyViewMode();
-    say('Manual flight <strong>— hold Space to take off</strong>');
+    if (!world) say('Manual flight <strong>— hold Space to take off</strong>');
     if (!guideSeen() && !IS_MOBILE) openGuide();
     if (!animating) { animating = true; animate(); }
   }
@@ -653,6 +902,7 @@ const FlyMode = (() => {
     sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
     document.body.classList.remove('fly-mode');
     pendingGoto = null;
+    unloadWorld();
     hideRoute();
     setSourceLabel(false);
     panel.hidden = true;
@@ -704,12 +954,12 @@ const FlyMode = (() => {
     state = applyStickOverride(state, sticks);
     if (before === 'GOTO' && state.mode === 'POSCTL') say('<strong>POSITION</strong> → you took over from the go-to');
     if (pendingGoto && state.mode === 'POSCTL' && before === 'TAKEOFF') pendingGoto = null;
-    const world = { obstacles: activeObstacles, fence: FENCE };
+    const physWorld = { obstacles: activeObstacles, fence: FENCE };
     const opts = { scale: SPEED_PRESETS[presetIndex].scale, limits: limits() };
     acc += dt;
     while (acc >= SUBSTEP) {
       acc -= SUBSTEP;
-      const r = stepFlight(state, sticks, SUBSTEP, world, opts);
+      const r = stepFlight(state, sticks, SUBSTEP, physWorld, opts);
       state = r.state;
       for (const ev of r.events) {
         if (ev.type === 'contact' && ev.name !== lastContact) {
@@ -731,6 +981,8 @@ const FlyMode = (() => {
     }
     if (!message) lastContact = '';
     placeDrone();
+    if (fogOn && now - lastReveal > 100) { lastReveal = now; senseNow(); }
+    checkMaze(now);
     showRoute();
     if (viewMode === 'chase') updateChaseCamera(false);
     if (viewMode === 'orbit') controls.target.lerp(drone.position, 0.1);
