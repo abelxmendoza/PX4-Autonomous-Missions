@@ -26,6 +26,7 @@ const ACTION_KEYS = {
   KeyE: 'faster',
   KeyR: 'reset',
   KeyV: 'fpv',
+  KeyT: 'tabletop',
   Slash: 'guide',
   F1: 'guide',
 };

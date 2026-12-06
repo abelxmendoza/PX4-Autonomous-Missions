@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { planPath } from '../path-planner.js';
+import GAZEBO_WORLD from '../gazebo-world.js';
 import {
   FLIGHT_LIMITS, AIRFRAME, GRAVITY, allocate, createDroneState, sticksToVelocity, sticksActive, stepFlight,
-  requestMode, applyStickOverride, wrapAngle, planGoto, requestGoto,
+  requestMode, applyStickOverride, wrapAngle, planGoto, planRoute, requestGoto,
 } from '../flight-model.js';
 import {
   sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S, STICK_KEYS, ACTION_KEYS,
@@ -256,15 +258,41 @@ describe('click-to-go (GOTO)', () => {
     expect(Math.abs(wrapAngle(r.state.yaw - Math.atan2(8, 15)))).toBeLessThan(0.15);
   });
 
-  it('climbs over a building on the way instead of hitting it', () => {
+  it('plans a path around a building in the way and flies it without touching', () => {
     let s = airborne();
     const target = planGoto(s, 20, 0, { fence: FENCE, obstacles: [WALL] });
-    expect(target.over).toBe('OB1');
-    expect(target.alt).toBeGreaterThan(WALL.h + 1);
-    const r = fly(requestGoto(s, target), CENTRE, 20, { fence: FENCE, obstacles: [WALL] }, { scale: 0.6 });
+    expect(target.over).toBe(null);
+    expect(target.detour).toBe(true);
+    expect(target.path.length).toBeGreaterThan(1);
+    expect(target.alt).toBeCloseTo(2.5, 1);
+    const r = fly(requestGoto(s, target), CENTRE, 25, { fence: FENCE, obstacles: [WALL] }, { scale: 0.6 });
     expect(r.events.some(e => e.type === 'contact')).toBe(false);
     expect(r.state.mode).toBe('HOLD');
     expect(r.state.north).toBeCloseTo(20, 0);
+    expect(r.state.east).toBeCloseTo(0, 0);
+  });
+
+  it('climbs over when a wall spans the whole fence', () => {
+    const fence = { nMin: -5, nMax: 30, eMin: -5, eMax: 5, altMax: 12 };
+    const wall = { name: 'WALL', north: 10, east: 0, sizeN: 1, sizeE: 20, h: 4 };
+    const s = airborne();
+    const target = planGoto(s, 20, 0, { fence, obstacles: [wall] });
+    expect(target.over).toBe('WALL');
+    expect(target.alt).toBeGreaterThan(wall.h + 1);
+    const r = fly(requestGoto(s, target), CENTRE, 20, { fence, obstacles: [wall] }, { scale: 0.6 });
+    expect(r.events.some(e => e.type === 'contact')).toBe(false);
+    expect(r.state.north).toBeCloseTo(20, 0);
+  });
+
+  it('flies a route through its waypoints in order, passing the middle ones without stopping', () => {
+    const s = airborne();
+    const route = planRoute(s, [{ north: 8, east: 8 }, { north: 16, east: -4 }, { north: 4, east: -8 }], { fence: FENCE });
+    expect(route.waypoints.length).toBe(3);
+    const r = fly(requestGoto(s, route), CENTRE, 30, { fence: FENCE }, { scale: 0.6 });
+    const passed = r.events.filter(e => e.type === 'waypoint').map(e => e.index);
+    expect(passed).toEqual([0, 1]);
+    expect(r.events.some(e => e.type === 'arrived')).toBe(true);
+    expect(Math.hypot(r.state.north - 4, r.state.east + 8)).toBeLessThan(0.4);
   });
 
   it('keeps the point inside the fence and refuses while disarmed', () => {
@@ -284,5 +312,58 @@ describe('click-to-go (GOTO)', () => {
     const held = requestMode(s, 'HOLD');
     expect(held.mode).toBe('HOLD');
     expect(held.goto).toBeNull();
+  });
+});
+
+describe('path planner', () => {
+  const FENCE = { nMin: -5, nMax: 55, eMin: -23, eMax: 17 };
+  const COURSE = GAZEBO_WORLD.obstacles;
+
+  function clearOf(points, start, obstacles, margin) {
+    let prev = start;
+    for (const p of points) {
+      for (let t = 0; t <= 1; t += 0.02) {
+        const n = prev.north + (p.north - prev.north) * t, e = prev.east + (p.east - prev.east) * t;
+        for (const ob of obstacles) {
+          if (Math.abs(n - ob.north) < ob.sizeN / 2 + margin && Math.abs(e - ob.east) < ob.sizeE / 2 + margin) return false;
+        }
+      }
+      prev = p;
+    }
+    return true;
+  }
+
+  it('goes straight when nothing is in the way', () => {
+    const r = planPath({ north: 0, east: 0 }, { north: 0, east: 10 }, { fence: FENCE, alt: 2.5 });
+    expect(r.points).toHaveLength(1);
+    expect(r.length).toBeCloseTo(10);
+  });
+
+  it('threads the real course from the launch pad to the far end without touching anything', () => {
+    const start = { north: 0, east: 0 }, goal = { north: 50, east: 0 };
+    const r = planPath(start, goal, { fence: FENCE, obstacles: COURSE, alt: 2.5 });
+    expect(r).not.toBe(null);
+    expect(r.goal).toEqual(goal);
+    expect(clearOf(r.points, start, COURSE, 0.45)).toBe(true);
+    expect(r.length).toBeLessThan(60);
+  });
+
+  it('moves a goal that is inside a building to the nearest free spot', () => {
+    const ob = COURSE[0];
+    const r = planPath({ north: 0, east: 0 }, { north: ob.north, east: ob.east }, { fence: FENCE, obstacles: COURSE, alt: 2.5 });
+    expect(r.goalMoved).toBe(true);
+    expect(clearOf([r.goal], r.goal, [ob], 0.45)).toBe(true);
+  });
+
+  it('flies over obstacles well below its altitude', () => {
+    const low = [{ name: 'LOW', north: 10, east: 0, sizeN: 4, sizeE: 4, h: 2 }];
+    const r = planPath({ north: 0, east: 0 }, { north: 20, east: 0 }, { fence: FENCE, obstacles: low, alt: 6 });
+    expect(r.points).toHaveLength(1);
+  });
+
+  it('returns null when there is no way through', () => {
+    const fence = { nMin: -5, nMax: 30, eMin: -5, eMax: 5 };
+    const wall = [{ name: 'W', north: 10, east: 0, sizeN: 1, sizeE: 20, h: 4 }];
+    expect(planPath({ north: 0, east: 0 }, { north: 20, east: 0 }, { fence, obstacles: wall, alt: 2.5 })).toBe(null);
   });
 });

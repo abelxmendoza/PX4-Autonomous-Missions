@@ -173,9 +173,9 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="../lib.js"></script>
+<script src="../path-planner.js"></script>
 <script src="../flight-model.js"></script>
 <script src="../flight-input.js"></script>
-<script src="../path-planner.js"></script>
 <script src="../fleet.js"></script>
 <script>
 (() => {
@@ -222,7 +222,7 @@
       new THREE.MeshStandardMaterial({ color: rgb01ToHex(ob.color), roughness: 0.8 }));
     box.position.copy(toWorld(ob.north, ob.east, -ob.h / 2));
     scene.add(box);
-    const keep = new THREE.Mesh(new THREE.PlaneGeometry(ob.sizeE + 2 * PLANNER_DEFAULTS.clearance, ob.sizeN + 2 * PLANNER_DEFAULTS.clearance),
+    const keep = new THREE.Mesh(new THREE.PlaneGeometry(ob.sizeE + 2 * FLEET_DEFAULTS.planClearance, ob.sizeN + 2 * FLEET_DEFAULTS.planClearance),
       new THREE.MeshBasicMaterial({ color: 0xff7a6b, transparent: true, opacity: 0.12, depthWrite: false }));
     keep.rotation.x = -Math.PI / 2;
     keep.position.copy(toWorld(ob.north, ob.east, -0.03));

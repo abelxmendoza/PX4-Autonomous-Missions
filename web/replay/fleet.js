@@ -18,6 +18,7 @@ const FLEET_DEFAULTS = {
   arriveRadius: 0.5,      // m: close enough to stop and hold
   waypointRadius: 1.0,    // m: close enough to turn for the next waypoint
   approachGain: 0.8,      // 1/s: slows down over the last few metres
+  planClearance: 2.0,     // m kept from obstacle faces when planning (wider than one drone: the fleet keeps its offsets)
 };
 
 const FLEET_COLORS = ['#69f7cd', '#ffb547', '#ff5da2', '#7aa7ff', '#c38bff', '#f4f06b'];
@@ -148,10 +149,15 @@ function goTo(fleet, point, list = fleet.selected, opts = {}) {
   const targets = { ...fleet.targets };
   const unreachable = [];
   const plan = pp('planPath');
+  const limits = opts.limits || (FM ? FM.FLIGHT_LIMITS : FLIGHT_LIMITS);
   for (const v of vs) {
     const start = from(v);
     const goal = { north: point.north + start.north - cn, east: point.east + start.east - ce };
-    const leg = opts.world && plan ? plan(start, goal, opts.world) : [goal];
+    let leg = [goal];
+    if (opts.world && plan) {
+      const r = plan(start, goal, { obstacles: opts.world.obstacles, fence: opts.world.fence, alt: Math.max(v.state.alt, limits.takeoffAltitude), clearance: FLEET_DEFAULTS.planClearance });
+      leg = r && r.points;
+    }
     if (!leg) { unreachable.push(v.id); continue; }
     targets[v.id] = (opts.append && fleet.targets[v.id] ? fleet.targets[v.id] : []).concat(leg);
   }

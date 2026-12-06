@@ -24,7 +24,7 @@ const FlyMode = (() => {
   let message = '';
   let messageUntil = 0;
   let lastContact = '';
-  const VIEWS = ['chase', 'cam', 'orbit', 'map'];
+  const VIEWS = ['chase', 'cam', 'orbit', 'table', 'map'];
 
   const chaseCam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
 
@@ -65,7 +65,7 @@ const FlyMode = (() => {
     <div class="fly-keys">
       <div class="fly-mini"><kbd>W</kbd><kbd>S</kbd> up/down <kbd>A</kbd><kbd>D</kbd> turn</div>
       <div class="fly-mini"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> fly <kbd>G</kbd> land</div>
-      <div class="fly-mini"><kbd>Click</kbd> the ground to fly there</div>
+      <div class="fly-mini"><kbd>Click</kbd> fly there <kbd>Shift</kbd>+click route <kbd>T</kbd> tabletop</div>
       <button type="button" data-fly="guide" class="fly-guide-btn">Flying controls guide <kbd>?</kbd></button>
     </div>
     <p id="flyTouchNote" class="fly-note" hidden>Touch sticks and gamepads arrive in the next update. For now, fly with a keyboard.</p>
@@ -123,7 +123,9 @@ const FlyMode = (() => {
         <li><kbd data-code="KeyG">G</kbd> <span><b>Land</b> and disarm. <kbd data-code="KeyH">H</kbd> holds in place</span></li>
       </ol>
       <div class="fly-guide-more">
-        <span><kbd class="wide">Click</kbd> the ground or the map: the drone flies there and holds</span>
+        <span><kbd class="wide">Click</kbd> the ground: the drone plans a path around obstacles, flies there and holds</span>
+        <span><kbd class="wide">Shift</kbd>+<kbd class="wide">Click</kbd> add a waypoint to the route</span>
+        <span><kbd data-code="KeyT">T</kbd> tabletop view of the whole course</span>
         <span><kbd data-code="KeyV">V</kbd> FPV camera window</span>
         <span><kbd data-code="KeyC">C</kbd> main camera: chase · FPV · orbit · map</span>
         <span><kbd data-code="KeyQ">Q</kbd><kbd data-code="KeyE">E</kbd> slower · faster</span>
@@ -246,48 +248,113 @@ const FlyMode = (() => {
     placeDrone();
   }
 
-  // ---- click-to-go ----------------------------------------------------------------
-  // Click the ground (in any view, without dragging) and the drone flies
-  // there and holds: PX4's "go to location". It climbs over buildings on
-  // the way, and any stick, Hold or Land cancels it. Clicking while on the
-  // ground takes off first.
-  let pendingGoto = null;          // a click made before take-off finished
+  // ---- click-to-go and routes ------------------------------------------------------
+  // Click the ground (in any view, without dragging) and the drone plans a
+  // path around the obstacles (path-planner.js), flies it and holds on the
+  // point: PX4's "go to location" with a planner in front. Shift+click adds
+  // waypoints to a route that is flown in order. Any stick, Hold or Land
+  // cancels it; clicking while on the ground takes off first.
+  let pendingGoto = null;          // a plan made before take-off finished
   const GOTO_COLOR = 0xffb547;
-  const gotoMarker = new THREE.Group();
-  {
-    const mat = new THREE.MeshBasicMaterial({ color: GOTO_COLOR, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.25, 48), mat);
+  const markMat = new THREE.MeshBasicMaterial({ color: GOTO_COLOR, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+  const ringGeom = new THREE.RingGeometry(0.9, 1.25, 48);
+  const dotGeom = new THREE.CircleGeometry(0.22, 20);
+  const poleGeom = new THREE.CylinderGeometry(0.03, 0.03, 1, 8);
+  const tipGeom = new THREE.SphereGeometry(0.14, 12, 8);
+  const labelCache = {};
+  function labelMaterial(text) {
+    if (labelCache[text]) return labelCache[text];
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffb547';
+    g.beginPath(); g.arc(32, 32, 28, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#050a0b';
+    g.font = 'bold 34px sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 32, 34);
+    const tex = new THREE.CanvasTexture(c);
+    return (labelCache[text] = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  }
+  function makeWaypointMarker() {
+    const m = new THREE.Group();
+    const ring = new THREE.Mesh(ringGeom, markMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.04;
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), mat);
+    const dot = new THREE.Mesh(dotGeom, markMat);
     dot.rotation.x = -Math.PI / 2;
     dot.position.y = 0.05;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 8), mat);
+    const pole = new THREE.Mesh(poleGeom, markMat);
     pole.name = 'pole';
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), mat);
+    const tip = new THREE.Mesh(tipGeom, markMat);
     tip.name = 'tip';
-    gotoMarker.add(ring, dot, pole, tip);
+    const label = new THREE.Sprite(labelMaterial('1'));
+    label.name = 'label';
+    label.scale.set(1.1, 1.1, 1);
+    m.add(ring, dot, pole, tip, label);
+    scene.add(m);
+    return m;
   }
-  const gotoLineGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-  const gotoLine = new THREE.Line(gotoLineGeom, new THREE.LineDashedMaterial({ color: GOTO_COLOR, dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: 0.85 }));
-  gotoMarker.visible = gotoLine.visible = false;
-  scene.add(gotoMarker, gotoLine);
+  const wpMarkers = [];
+  // The planned path: a thick line (Line2) from the drone through every
+  // point still to fly, redrawn about 12 times a second.
+  const pathMat = new THREE.LineMaterial({ color: GOTO_COLOR, linewidth: 4, transparent: true, opacity: 0.95, resolution: trailResolution() });
+  const pathLine = new THREE.Line2(new THREE.LineGeometry(), pathMat);
+  pathLine.frustumCulled = false;
+  pathLine.visible = false;
+  scene.add(pathLine);
+  let lastPathDraw = 0;
+  window.addEventListener('resize', () => { pathMat.resolution.copy(trailResolution()); });
 
-  function showGotoMarker() {
-    const g = (state && state.goto) || pendingGoto;
-    if (!active || !g) { gotoMarker.visible = gotoLine.visible = false; return; }
-    gotoMarker.visible = gotoLine.visible = true;
-    gotoMarker.position.copy(toWorld(g.north, g.east, 0));
-    const pole = gotoMarker.getObjectByName('pole');
-    pole.scale.y = g.alt;
-    pole.position.y = g.alt / 2;
-    gotoMarker.getObjectByName('tip').position.y = g.alt;
-    const pos = gotoLineGeom.attributes.position;
-    pos.setXYZ(0, drone.position.x, drone.position.y, drone.position.z);
-    const end = toWorld(g.north, g.east, -g.alt);
-    pos.setXYZ(1, end.x, end.y, end.z);
-    pos.needsUpdate = true;
-    gotoLine.computeLineDistances();
+  // The part of the plan still to fly: path points from the current leg on,
+  // and the waypoints they belong to.
+  function remaining(g) {
+    if (!g) return { path: [], waypoints: [] };
+    const path = (g.path || [{ north: g.north, east: g.east, wp: 0 }]).slice(g.leg || 0);
+    const firstWp = path.find(p => p.wp != null);
+    const from = firstWp ? firstWp.wp : (g.waypoints || []).length;
+    return { path, waypoints: (g.waypoints || []).slice(from), firstIndex: from };
+  }
+
+  function showRoute() {
+    const g = active && ((state && state.goto) || pendingGoto);
+    const rest = remaining(g);
+    while (wpMarkers.length < rest.waypoints.length) wpMarkers.push(makeWaypointMarker());
+    wpMarkers.forEach((m, i) => {
+      const w = rest.waypoints[i];
+      m.visible = Boolean(w);
+      if (!w) return;
+      m.position.copy(toWorld(w.north, w.east, 0));
+      const final = i === rest.waypoints.length - 1;
+      const h = final ? g.alt : 0;
+      const pole = m.getObjectByName('pole');
+      pole.visible = m.getObjectByName('tip').visible = final;
+      pole.scale.y = Math.max(h, 0.01);
+      pole.position.y = h / 2;
+      m.getObjectByName('tip').position.y = h;
+      const label = m.getObjectByName('label');
+      label.visible = rest.waypoints.length > 1;
+      label.material = labelMaterial(String(rest.firstIndex + i + 1));
+      label.position.y = (final ? h : 0) + 1.2;
+    });
+    pathLine.visible = rest.path.length > 0;
+    const now = performance.now();
+    if (!pathLine.visible || now - lastPathDraw < 80) return;
+    lastPathDraw = now;
+    const pts = [drone.position.x, drone.position.y, drone.position.z];
+    for (const q of rest.path) {
+      const v = toWorld(q.north, q.east, -g.alt);
+      pts.push(v.x, v.y, v.z);
+    }
+    const geom = new THREE.LineGeometry();
+    geom.setPositions(pts);
+    pathLine.geometry.dispose();
+    pathLine.geometry = geom;
+    pathLine.computeLineDistances();
+  }
+  function hideRoute() {
+    wpMarkers.forEach(m => { m.visible = false; });
+    pathLine.visible = false;
   }
 
   function compass(dn, de) {
@@ -295,15 +362,22 @@ const FlyMode = (() => {
     return names[Math.round(((Math.atan2(de, dn) * 180 / Math.PI + 360) % 360) / 45) % 8];
   }
 
-  function goTo(north, east) {
+  // Plan to a clicked point. With `append`, add it to the current route.
+  function goTo(north, east, append) {
     const world = { obstacles: activeObstacles, fence: FENCE };
-    const target = planGoto(state, north, east, world, limits());
-    const dist = Math.hypot(target.north - state.north, target.east - state.east);
-    const over = target.over ? `, climbing to ${target.alt.toFixed(1)} m to clear ${target.over}` : '';
+    const current = (state && state.goto) || pendingGoto;
+    const waypoints = append && current ? [...remaining(current).waypoints, { north, east }] : [{ north, east }];
+    const plan = planRoute(state, waypoints, world, limits());
+    const last = plan.waypoints[plan.waypoints.length - 1];
+    const how = plan.over ? `, climbing to ${plan.alt.toFixed(1)} m to clear ${plan.over}`
+      : plan.detour ? ', planned around the obstacles' : '';
+    const what = waypoints.length > 1
+      ? `route of ${waypoints.length} waypoints, ${plan.length.toFixed(0)} m${how}`
+      : `${Math.hypot(last.north - state.north, last.east - state.east).toFixed(0)} m ${compass(last.north - state.north, last.east - state.east)}${how}`;
     if (state.mode === 'DISARMED' || state.mode === 'TAKEOFF') {
-      pendingGoto = target;
+      pendingGoto = plan;
       if (state.mode === 'DISARMED') takeOff();
-      say(`<strong>GO TO</strong> → taking off first, then ${dist.toFixed(0)} m ${compass(target.north - state.north, target.east - state.east)}${over}`);
+      say(`<strong>GO TO</strong> → taking off first, then ${what}`);
       return;
     }
     if (state.mode === 'LAND') {
@@ -311,8 +385,9 @@ const FlyMode = (() => {
       return;
     }
     pendingGoto = null;
-    state = requestGoto(state, target);
-    say(`<strong>GO TO</strong> → ${dist.toFixed(0)} m ${compass(target.north - state.north, target.east - state.east)}${over}. Any stick takes over`);
+    lastPathDraw = 0;
+    state = requestGoto(state, plan);
+    say(`<strong>GO TO</strong> → ${what}. Shift+click adds a waypoint; any stick takes over`);
   }
 
   const raycaster = new THREE.Raycaster();
@@ -333,7 +408,7 @@ const FlyMode = (() => {
     raycaster.setFromCamera(ndc, activeCamera());
     if (!raycaster.ray.intersectPlane(groundPlane, hit)) return;
     if (raycaster.ray.origin.distanceTo(hit) > 400) return;   // the horizon
-    goTo(-hit.z, hit.x);   // world (x, y, z) = (east, up, -north)
+    goTo(-hit.z, hit.x, e.shiftKey);   // world (x, y, z) = (east, up, -north)
   });
 
   function takeOff() {
@@ -377,6 +452,7 @@ const FlyMode = (() => {
   function act(action) {
     if (action === 'hold' || action === 'land' || action === 'reset') pendingGoto = null;
     if (action === 'camera') { cycleView(); return; }
+    if (action === 'tabletop') { setView(viewMode === 'table' ? 'chase' : 'table'); return; }
     if (action === 'fpv') { showFpv(!fpvOn); return; }
     if (action === 'guide') { if (guide.hidden) openGuide(); else closeGuide(); return; }
     if (action === 'slower' || action === 'faster') {
@@ -489,8 +565,22 @@ const FlyMode = (() => {
   // ---- lifecycle ---------------------------------------------------------------
   function cycleView() {
     const i = VIEWS.indexOf(viewMode);
-    viewMode = VIEWS[(i + 1) % VIEWS.length];
-    if (viewMode === 'chase') updateChaseCamera(true);
+    setView(VIEWS[(i + 1) % VIEWS.length]);
+  }
+
+  // Tabletop: the whole course from high up at an angle, like a model on a
+  // table. Drag to turn it, scroll to zoom, click to send the drone.
+  function setView(v) {
+    viewMode = v;
+    if (v === 'chase') updateChaseCamera(true);
+    if (v === 'table') {
+      const cn = (FENCE.nMin + FENCE.nMax) / 2, ce = (FENCE.eMin + FENCE.eMax) / 2;
+      controls.target.copy(toWorld(cn, ce, 0));
+      camera.position.copy(toWorld(cn - 42, ce + 30, -48));
+      camera.lookAt(controls.target);
+      controls.update();
+      say('<strong>TABLETOP</strong> → click to send the drone, Shift+click to build a route, drag to turn');
+    }
     applyViewMode();
   }
 
@@ -563,7 +653,7 @@ const FlyMode = (() => {
     sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
     document.body.classList.remove('fly-mode');
     pendingGoto = null;
-    gotoMarker.visible = gotoLine.visible = false;
+    hideRoute();
     setSourceLabel(false);
     panel.hidden = true;
     hud.decision.classList.remove('active');
@@ -630,6 +720,8 @@ const FlyMode = (() => {
         } else if (ev.type === 'takeoff-complete' && pendingGoto) {
           state = requestGoto(state, pendingGoto);
           pendingGoto = null;
+        } else if (ev.type === 'waypoint') {
+          say(`<strong>WAYPOINT ${ev.index + 1}</strong> → passed; on to the next`);
         } else if (ev.type === 'arrived') {
           say('<strong>ARRIVED</strong> → holding here; click again to go somewhere else');
         } else if (ev.type === 'landed') {
@@ -639,7 +731,7 @@ const FlyMode = (() => {
     }
     if (!message) lastContact = '';
     placeDrone();
-    showGotoMarker();
+    showRoute();
     if (viewMode === 'chase') updateChaseCamera(false);
     if (viewMode === 'orbit') controls.target.lerp(drone.position, 0.1);
     updatePanel(now);
