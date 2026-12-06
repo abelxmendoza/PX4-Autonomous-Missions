@@ -25,6 +25,12 @@ const ACTION_KEYS = {
   KeyQ: 'slower',
   KeyE: 'faster',
   KeyR: 'reset',
+  KeyV: 'fpv',
+  KeyT: 'tabletop',
+  KeyF: 'fog',
+  KeyN: 'newworld',
+  Slash: 'guide',
+  F1: 'guide',
 };
 
 const ARM_HOLD_S = 1.0;

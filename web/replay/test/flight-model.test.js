@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { planPath } from '../path-planner.js';
+import GAZEBO_WORLD from '../gazebo-world.js';
 import {
-  FLIGHT_LIMITS, createDroneState, sticksToVelocity, sticksActive, stepFlight,
-  requestMode, applyStickOverride, wrapAngle,
+  FLIGHT_LIMITS, AIRFRAME, GRAVITY, allocate, createDroneState, sticksToVelocity, sticksActive, stepFlight,
+  requestMode, applyStickOverride, wrapAngle, planGoto, planRoute, requestGoto,
 } from '../flight-model.js';
 import {
-  sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S,
+  sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S, STICK_KEYS, ACTION_KEYS,
 } from '../flight-input.js';
 
 const CENTRE = { throttle: 0, yaw: 0, forward: 0, right: 0 };
@@ -92,33 +95,44 @@ describe('modes', () => {
 });
 
 describe('position-mode flight', () => {
-  it('hovers in place with centred sticks', () => {
+  it('hovers in place with centred sticks, the rotors carrying the weight', () => {
     const s = airborne();
     const { state } = fly(s, CENTRE, 5);
     expect(Math.hypot(state.north, state.east)).toBeLessThan(0.01);
-    expect(Math.abs(state.alt - s.alt)).toBeLessThan(0.01);
+    expect(Math.abs(state.alt - FLIGHT_LIMITS.takeoffAltitude)).toBeLessThan(0.05);
+    const lift = state.rotors.reduce((a, r) => a + r * AIRFRAME.rotorThrust, 0);
+    expect(lift).toBeCloseTo(AIRFRAME.mass * GRAVITY, 1);
   });
 
-  it('reaches the commanded speed and leans into the acceleration', () => {
-    let s = airborne();
-    const first = stepFlight(s, { ...CENTRE, forward: 1 }, DT).state;
-    expect(first.pitch).toBeLessThan(0);                // nose down
-    expect(Math.abs(first.pitch)).toBeLessThanOrEqual(FLIGHT_LIMITS.maxTilt + 1e-9);
-    const { state } = fly(s, { ...CENTRE, forward: 1 }, 4);
-    expect(state.vn).toBeCloseTo(FLIGHT_LIMITS.maxHorizontal, 0);
-    expect(Math.abs(state.pitch)).toBeLessThan(0.05);    // level at steady speed
+  it('reaches the commanded speed by tilting, within the tilt limit', () => {
+    const s = airborne();
+    const early = fly(s, { ...CENTRE, forward: 1 }, 0.3).state;
+    expect(early.pitch).toBeLessThan(-0.05);             // nose down to accelerate
+    let maxTilt = 0;
+    let st = s;
+    for (let t = 0; t < 5; t += DT) {
+      st = stepFlight(st, { ...CENTRE, forward: 1 }, DT).state;
+      maxTilt = Math.max(maxTilt, Math.abs(st.pitch), Math.abs(st.roll));
+    }
+    expect(maxTilt).toBeLessThanOrEqual(FLIGHT_LIMITS.maxTilt + 0.03);
+    expect(st.vn).toBeCloseTo(FLIGHT_LIMITS.maxHorizontal, 0);
+    // At a steady 12 m/s the airframe still leans forward against drag.
+    expect(st.pitch).toBeLessThan(0);
+    expect(Math.abs(st.pitch)).toBeLessThan(0.25);
+    expect(Math.abs(st.alt - FLIGHT_LIMITS.takeoffAltitude)).toBeLessThan(0.3);
   });
 
   it('coasts to a stop after the stick is released', () => {
     let s = fly(airborne(), { ...CENTRE, forward: 1 }, 3).state;
     const stopped = fly(s, CENTRE, 3).state;
-    expect(Math.abs(stopped.vn)).toBeLessThan(0.05);
+    expect(Math.abs(stopped.vn)).toBeLessThan(0.1);
     expect(stopped.north).toBeGreaterThan(s.north);      // carried some momentum
   });
 
   it('yaws at the yaw-rate limit and wraps the heading', () => {
     const { state } = fly(airborne(), { ...CENTRE, yaw: 1 }, 1);
-    expect(state.yaw).toBeCloseTo(FLIGHT_LIMITS.maxYawRate, 1);
+    // The rotors' reaction torque has to spin the airframe up first.
+    expect(Math.abs(state.yaw - FLIGHT_LIMITS.maxYawRate)).toBeLessThan(0.1);
     expect(wrapAngle(3 * Math.PI)).toBeCloseTo(Math.PI);
   });
 });
@@ -175,5 +189,181 @@ describe('keyboard input', () => {
     expect(isFlightKey('ArrowUp')).toBe(true);
     expect(isFlightKey('Tab')).toBe(false);
     expect(ARM_HOLD_S).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('jMAVSim physics and the mixer', () => {
+  it('gives each rotor an equal share for pure thrust', () => {
+    const f = allocate(8, [0, 0, 0], AIRFRAME.rotorThrust);
+    f.forEach(x => expect(x).toBeCloseTo(2));
+  });
+
+  it('keeps every rotor inside its limits and gives up yaw before roll', () => {
+    const f = allocate(15, [0.3, 0, 0.2], AIRFRAME.rotorThrust);
+    f.forEach(x => { expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(AIRFRAME.rotorThrust); });
+    const a = AIRFRAME.armLength / Math.SQRT2;
+    // Roll torque: the left rotors (2, 3) push harder than the right (1, 4).
+    const roll = a * (f[1] + f[2] - f[0] - f[3]);
+    expect(roll).toBeCloseTo(0.3, 2);
+  });
+
+  it('falls when the rotors cannot hold it and rests on the ground', () => {
+    let s = airborne();
+    s = { ...s, mode: 'POSCTL' };
+    const weak = { ...AIRFRAME, rotorThrust: 1.0 };      // 4 N total < 7.8 N weight
+    const { state } = fly(s, CENTRE, 3, {}, { airframe: weak });
+    expect(state.alt).toBe(0);
+    expect(state.landed).toBe(true);
+  });
+
+  it('turns stick input into a coordinated sideways lean', () => {
+    const { state } = fly(airborne(), { ...CENTRE, right: 1 }, 0.4);
+    expect(state.roll).toBeGreaterThan(0.05);            // right side down
+    expect(state.ve).toBeGreaterThan(0);
+  });
+});
+
+describe('fly-mode keys', () => {
+  it('has keys for the FPV window and the controls guide', () => {
+    expect(actionForKey('KeyV')).toBe('fpv');
+    expect(actionForKey('Slash')).toBe('guide');
+    expect(actionForKey('F1')).toBe('guide');
+    expect(isFlightKey('KeyV')).toBe(true);
+  });
+
+  it('lists every flight key in the controls guide', () => {
+    const src = readFileSync(new URL('../fly-mode.js', import.meta.url), 'utf8');
+    const listed = new Set([...src.matchAll(/data-code="(\w+)"/g)].map(m => m[1]));
+    for (const code of [...Object.keys(STICK_KEYS), ...Object.keys(ACTION_KEYS)]) {
+      expect(listed.has(code), code).toBe(true);
+    }
+  });
+});
+
+describe('click-to-go (GOTO)', () => {
+  const FENCE = { nMin: -5, nMax: 55, eMin: -23, eMax: 17, altMax: 12 };
+  const WALL = { name: 'OB1', north: 10, east: 0, sizeN: 2, sizeE: 6, h: 5 };
+
+  it('flies to the clicked point, stops on it and holds there', () => {
+    let s = airborne();
+    const target = planGoto(s, 15, 8, { fence: FENCE });
+    s = requestGoto(s, target);
+    expect(s.mode).toBe('GOTO');
+    const r = fly(s, CENTRE, 14, { fence: FENCE }, { scale: 0.6 });
+    expect(r.events.some(e => e.type === 'arrived')).toBe(true);
+    expect(r.state.mode).toBe('HOLD');
+    expect(Math.hypot(r.state.north - 15, r.state.east - 8)).toBeLessThan(0.4);
+    expect(r.state.alt).toBeCloseTo(2.5, 0);
+    // It turned to face the way it flew.
+    expect(Math.abs(wrapAngle(r.state.yaw - Math.atan2(8, 15)))).toBeLessThan(0.15);
+  });
+
+  it('plans a path around a building in the way and flies it without touching', () => {
+    let s = airborne();
+    const target = planGoto(s, 20, 0, { fence: FENCE, obstacles: [WALL] });
+    expect(target.over).toBe(null);
+    expect(target.detour).toBe(true);
+    expect(target.path.length).toBeGreaterThan(1);
+    expect(target.alt).toBeCloseTo(2.5, 1);
+    const r = fly(requestGoto(s, target), CENTRE, 25, { fence: FENCE, obstacles: [WALL] }, { scale: 0.6 });
+    expect(r.events.some(e => e.type === 'contact')).toBe(false);
+    expect(r.state.mode).toBe('HOLD');
+    expect(r.state.north).toBeCloseTo(20, 0);
+    expect(r.state.east).toBeCloseTo(0, 0);
+  });
+
+  it('climbs over when a wall spans the whole fence', () => {
+    const fence = { nMin: -5, nMax: 30, eMin: -5, eMax: 5, altMax: 12 };
+    const wall = { name: 'WALL', north: 10, east: 0, sizeN: 1, sizeE: 20, h: 4 };
+    const s = airborne();
+    const target = planGoto(s, 20, 0, { fence, obstacles: [wall] });
+    expect(target.over).toBe('WALL');
+    expect(target.alt).toBeGreaterThan(wall.h + 1);
+    const r = fly(requestGoto(s, target), CENTRE, 20, { fence, obstacles: [wall] }, { scale: 0.6 });
+    expect(r.events.some(e => e.type === 'contact')).toBe(false);
+    expect(r.state.north).toBeCloseTo(20, 0);
+  });
+
+  it('flies a route through its waypoints in order, passing the middle ones without stopping', () => {
+    const s = airborne();
+    const route = planRoute(s, [{ north: 8, east: 8 }, { north: 16, east: -4 }, { north: 4, east: -8 }], { fence: FENCE });
+    expect(route.waypoints.length).toBe(3);
+    const r = fly(requestGoto(s, route), CENTRE, 30, { fence: FENCE }, { scale: 0.6 });
+    const passed = r.events.filter(e => e.type === 'waypoint').map(e => e.index);
+    expect(passed).toEqual([0, 1]);
+    expect(r.events.some(e => e.type === 'arrived')).toBe(true);
+    expect(Math.hypot(r.state.north - 4, r.state.east + 8)).toBeLessThan(0.4);
+  });
+
+  it('keeps the point inside the fence and refuses while disarmed', () => {
+    const s = airborne();
+    const t = planGoto(s, 200, -200, { fence: FENCE });
+    expect(t.north).toBeLessThanOrEqual(FENCE.nMax);
+    expect(t.east).toBeGreaterThanOrEqual(FENCE.eMin);
+    const ground = createDroneState();
+    expect(requestGoto(ground, t).mode).toBe('DISARMED');
+  });
+
+  it('hands control back to the pilot when a stick moves, and HOLD cancels it', () => {
+    const s = requestGoto(airborne(), { north: 20, east: 0, alt: 2.5, climbFirst: false });
+    const taken = applyStickOverride(s, { ...CENTRE, forward: 1 });
+    expect(taken.mode).toBe('POSCTL');
+    expect(taken.goto).toBeNull();
+    const held = requestMode(s, 'HOLD');
+    expect(held.mode).toBe('HOLD');
+    expect(held.goto).toBeNull();
+  });
+});
+
+describe('path planner', () => {
+  const FENCE = { nMin: -5, nMax: 55, eMin: -23, eMax: 17 };
+  const COURSE = GAZEBO_WORLD.obstacles;
+
+  function clearOf(points, start, obstacles, margin) {
+    let prev = start;
+    for (const p of points) {
+      for (let t = 0; t <= 1; t += 0.02) {
+        const n = prev.north + (p.north - prev.north) * t, e = prev.east + (p.east - prev.east) * t;
+        for (const ob of obstacles) {
+          if (Math.abs(n - ob.north) < ob.sizeN / 2 + margin && Math.abs(e - ob.east) < ob.sizeE / 2 + margin) return false;
+        }
+      }
+      prev = p;
+    }
+    return true;
+  }
+
+  it('goes straight when nothing is in the way', () => {
+    const r = planPath({ north: 0, east: 0 }, { north: 0, east: 10 }, { fence: FENCE, alt: 2.5 });
+    expect(r.points).toHaveLength(1);
+    expect(r.length).toBeCloseTo(10);
+  });
+
+  it('threads the real course from the launch pad to the far end without touching anything', () => {
+    const start = { north: 0, east: 0 }, goal = { north: 50, east: 0 };
+    const r = planPath(start, goal, { fence: FENCE, obstacles: COURSE, alt: 2.5 });
+    expect(r).not.toBe(null);
+    expect(r.goal).toEqual(goal);
+    expect(clearOf(r.points, start, COURSE, 0.45)).toBe(true);
+    expect(r.length).toBeLessThan(60);
+  });
+
+  it('moves a goal that is inside a building to the nearest free spot', () => {
+    const ob = COURSE[0];
+    const r = planPath({ north: 0, east: 0 }, { north: ob.north, east: ob.east }, { fence: FENCE, obstacles: COURSE, alt: 2.5 });
+    expect(r.goalMoved).toBe(true);
+    expect(clearOf([r.goal], r.goal, [ob], 0.45)).toBe(true);
+  });
+
+  it('flies over obstacles well below its altitude', () => {
+    const low = [{ name: 'LOW', north: 10, east: 0, sizeN: 4, sizeE: 4, h: 2 }];
+    const r = planPath({ north: 0, east: 0 }, { north: 20, east: 0 }, { fence: FENCE, obstacles: low, alt: 6 });
+    expect(r.points).toHaveLength(1);
+  });
+
+  it('returns null when there is no way through', () => {
+    const fence = { nMin: -5, nMax: 30, eMin: -5, eMax: 5 };
+    const wall = [{ name: 'W', north: 10, east: 0, sizeN: 1, sizeE: 20, h: 4 }];
+    expect(planPath({ north: 0, east: 0 }, { north: 20, east: 0 }, { fence, obstacles: wall, alt: 2.5 })).toBe(null);
   });
 });
