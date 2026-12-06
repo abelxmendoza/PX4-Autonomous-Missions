@@ -18,183 +18,74 @@
 <meta name="twitter:title" content="Abel Mendoza — PX4 Autonomy & Verification"/>
 <meta name="twitter:image" content="https://replay-sepia-tau.vercel.app/og-image.png"/>
 
-<style>
-  :root{
-    --ink:#050a0b; --panel:rgba(8,20,21,.86); --panel-b:rgba(134,255,222,.15); --line:rgba(134,255,222,.12);
-    --text:#eef7f3; --muted:#829995; --mint:#69f7cd; --amber:#ffb547;
-    --display:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
-    --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
-  }
-  *{box-sizing:border-box;}
-  html,body{margin:0;background:var(--ink);color:var(--text);font-family:var(--display);}
-  body{min-height:100dvh;display:flex;flex-direction:column;
-    background:radial-gradient(circle at 22% 0%, rgba(105,247,205,.06), transparent 45%), var(--ink);}
-  ::selection{background:var(--mint);color:var(--ink);}
-  a{color:inherit;}
-
-  header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-    padding:20px max(20px, env(safe-area-inset-right)) 16px max(20px, env(safe-area-inset-left));
-    border-bottom:1px solid var(--line);}
-  .brand{display:flex;align-items:center;gap:12px;min-width:0;}
-  .brand-mark{width:34px;height:34px;flex:none;border:1px solid var(--mint);display:grid;place-items:center;
-    color:var(--ink);background:var(--mint);font:900 12px var(--mono);}
-  .brand h1{font-size:14px;margin:0;font-weight:720;letter-spacing:-.01em;white-space:nowrap;}
-  .brand .dim{color:var(--muted);font-weight:450;}
-  nav{display:flex;align-items:center;gap:18px;flex-wrap:wrap;}
-  nav a{text-decoration:none;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--text);}
-  nav a:hover{color:var(--mint);}
-  nav a.ext{color:var(--muted);}
-  nav a.ext:hover{color:var(--amber);}
-
-  main{flex:1;display:flex;align-items:center;justify-content:center;
-    padding:48px max(20px, env(safe-area-inset-right)) 64px max(20px, env(safe-area-inset-left));}
-  .hero{width:min(720px,100%);}
-  .eyebrow{color:var(--amber);font:800 10px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;margin:0 0 16px;}
-  .who{margin:0 0 22px;font:13px/1.6 var(--mono);color:var(--muted);}
-  .who b{color:var(--text);font-weight:700;}
-  h2.title{margin:0 0 18px;font:800 clamp(28px,5.5vw,44px)/1.12 var(--display);letter-spacing:-.02em;}
-  h2.title span{color:var(--mint);}
-  p.pitch{margin:0 0 26px;font:15px/1.7 var(--display);color:var(--muted);max-width:60ch;}
-  p.pitch b{color:var(--text);}
-
-  .badges{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:30px;}
-  .badges span,.badges a{padding:5px 11px;border:1px solid var(--panel-b);border-radius:999px;
-    font:700 10px var(--mono);letter-spacing:.06em;color:var(--mint);background:rgba(105,247,205,.06);
-    text-decoration:none;}
-
-  .actions{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;margin-bottom:36px;}
-  .btn{display:inline-flex;align-items:center;gap:8px;min-height:50px;padding:0 22px;
-    border-radius:1px;font:700 13px var(--mono);letter-spacing:.02em;text-decoration:none;
-    border:1px solid var(--panel-b);color:var(--text);transition:border-color .18s,background .18s,transform .18s;}
-  .btn:hover{border-color:rgba(105,247,205,.5);background:#122728;transform:translateY(-1px);}
-  .btn.primary{background:var(--mint);color:var(--ink);border-color:var(--mint);box-shadow:0 0 22px rgba(105,247,205,.14);}
-  .btn.primary:hover{background:#91ffdf;}
-  .textlink{font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;
-    text-decoration:none;color:var(--text);border-bottom:1px solid var(--amber);padding-bottom:3px;}
-  .textlink:hover{color:var(--amber);}
-
-  .new{margin:0 0 36px;}
-  .new .label{color:var(--amber);font:800 10px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;margin:0 0 12px;}
-  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;}
-  .card{display:block;padding:16px 16px 14px;border:1px solid var(--panel-b);background:rgba(105,247,205,.035);
-    text-decoration:none;color:var(--text);transition:border-color .18s,background .18s,transform .18s;}
-  .card:hover{border-color:rgba(105,247,205,.5);background:#0f2223;transform:translateY(-1px);}
-  .card .h{display:block;font:800 14px/1.3 var(--display);margin-bottom:6px;}
-  .card .b{display:block;font:13px/1.55 var(--display);color:var(--muted);}
-  .card .b b{color:var(--mint);font-weight:700;}
-  .card .go{display:block;margin-top:10px;font:700 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mint);}
-  .proof{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;
-    background:var(--line);border:1px solid var(--line);}
-  .proof div{background:var(--ink);padding:14px 16px;}
-  .proof .k{display:block;font:700 9px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:4px;}
-  .proof .v{display:block;font:800 15px var(--mono);color:var(--text);}
-
-  footer{padding:18px max(20px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-    border-top:1px solid var(--line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;
-    font:11px var(--mono);color:var(--muted);}
-  footer a{text-decoration:none;color:var(--muted);}
-  footer a:hover{color:var(--mint);}
-
-  .mobile-note{display:none;}
-
-  @media(max-width:600px){
-    header{flex-wrap:wrap;}
-    .actions{flex-direction:column;align-items:stretch;}
-    .mobile-note{display:block;margin:-14px 0 30px;color:var(--amber);font:700 11px/1.5 var(--mono);}
-    .btn{justify-content:center;}
-  }
-</style>
-<link rel="stylesheet" href="site-nav.css"/>
+<link rel="stylesheet" href="home.css"/>
 </head>
 <body>
-
-<header class="site-header">
-  <div class="brand">
-    <div class="brand-mark" aria-hidden="true">PX</div>
-    <h1>Autonomous Fleet <span class="dim">Lab</span></h1>
-  </div>
-  <nav class="site-nav" aria-label="Site">
-    <a href="/" aria-current="page">Home</a>
-    <a href="/demo/">Swarm Demo</a>
-    <a href="/search-demo/">Search Demo</a>
-    <a href="/search/">Search Results</a>
-    <a href="/slam/">SLAM</a>
-    <a href="/seeding-demo/">Seeding Demo</a>
-    <a href="/seeding/">Seeding</a>
-    <a href="/bench/">Bench</a>
-    <a class="ext" href="https://github.com/abelxmendoza/PX4-Autonomous-Missions" target="_blank" rel="noopener">Source</a>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header wrap">
+  <a class="brand" href="/" aria-current="page">
+    <span class="mark" aria-hidden="true">PX</span>
+    Autonomous Fleet Lab
+  </a>
+  <nav aria-label="Homepage">
+    <a href="#replays">Replays</a>
+    <a href="#results">Results</a>
+    <a href="https://github.com/abelxmendoza/PX4-Autonomous-Missions">GitHub <span aria-hidden="true">↗</span></a>
   </nav>
 </header>
 
-<main>
-  <div class="hero">
-    <div class="eyebrow">Open engineering project · Product in development</div>
-    <p class="who"><b>Abel Mendoza</b> — building developer tools for autonomous flight, robotics, and evidence-based systems verification.</p>
-
-    <h2 class="title">Build autonomous missions.<br/><span>Prove how they behave.</span></h2>
-    <p class="pitch">Autonomous Fleet Lab is evolving from a PX4/ROS 2 engineering project into a mission simulation and verification tool for robotics engineers. The goal: configure a fleet, test environmental and failure scenarios, replay behavior, and produce requirement-linked evidence. Today you can inspect recorded SITL missions and verification results; configurable fleet sizes, terrain/altitude scenarios, and synthetic traffic are on the roadmap—not yet available in this web app.</p>
-
-    <div class="badges">
-      <a href="https://px4.io/" target="_blank" rel="noopener noreferrer">PX4</a><a href="https://www.ros.org/" target="_blank" rel="noopener noreferrer">ROS 2</a><a href="https://gazebosim.org/" target="_blank" rel="noopener noreferrer">Gazebo Harmonic</a><a href="https://www.python.org/" target="_blank" rel="noopener noreferrer">Python</a><a href="https://opencv.org/" target="_blank" rel="noopener noreferrer">OpenCV</a><a href="https://threejs.org/" target="_blank" rel="noopener noreferrer">Three.js</a>
+<main id="main" class="wrap">
+  <section class="hero" aria-labelledby="title">
+    <picture class="hero-art" aria-hidden="true">
+      <img src="home-drone.webp" width="1500" height="1000" alt="" fetchpriority="high"/>
+    </picture>
+    <div class="hero-copy">
+      <p class="tag">PX4 · ROS 2 · Gazebo</p>
+      <h1 id="title">Autonomous<br/> flight<span>.</span></h1>
+      <p class="intro">Replay simulated drone missions and see how they performed.</p>
+      <a class="primary" href="#replays">Explore replays <span aria-hidden="true">↓</span></a>
     </div>
+  </section>
 
-    <div class="actions">
-      <a class="btn primary" href="/demo/">▶ Swarm recovery replay</a>
-      <a class="btn primary" href="/search-demo/">▶ Search &amp; find replay</a>
-      <a class="btn primary" href="/seeding-demo/">▶ Cloud seeding replay</a>
-      <a class="textlink" href="mailto:abelxmendoza@gmail.com">Email me ↗</a>
+  <section id="replays" aria-labelledby="replays-heading">
+    <h2 id="replays-heading">Mission replays</h2>
+    <div class="cards">
+      <a class="card recovery" href="/demo/">
+        <span class="icon" aria-hidden="true">⌁</span>
+        <h3>Swarm recovery</h3>
+        <p>Watch the fleet recover from a fault.</p>
+        <span class="arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="card search" href="/search-demo/">
+        <span class="icon" aria-hidden="true">⌖</span>
+        <h3>Search &amp; find</h3>
+        <p>Follow the search for eight ground targets.</p>
+        <span class="arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="card seeding" href="/seeding-demo/">
+        <span class="icon" aria-hidden="true">◈</span>
+        <h3>Cloud seeding</h3>
+        <p>Replay the release and precision landing.</p>
+        <span class="arrow" aria-hidden="true">↗</span>
+      </a>
     </div>
-    <p class="mobile-note">Built desktop-first — the replay works on phones as a fallback, but it's made for a bigger screen.</p>
+  </section>
 
-    <section class="new" aria-label="Product direction">
-      <p class="label">What we are building</p>
-      <div class="cards">
-        <div class="card"><span class="h">Configure missions</span><span class="b">Planned: choose fleet size, mission type, vehicle capabilities, and reproducible test conditions before simulation.</span><span class="go">Roadmap · not yet interactive</span></div>
-        <div class="card"><span class="h">Stress-test autonomy</span><span class="b">Planned: synthetic traffic, airspace constraints, terrain-relative altitude, weather and fault injection.</span><span class="go">Roadmap · simulation only</span></div>
-        <div class="card"><span class="h">Verify the evidence</span><span class="b">Existing: recorded PX4 SITL telemetry, requirement-linked checks, failure analysis and replayable demonstrations.</span><span class="go">Working evidence below ↓</span></div>
-      </div>
-    </section>
-
-    <section class="new" aria-label="Recent work">
-      <p class="label">Existing engineering evidence</p>
-      <div class="cards">
-        <a class="card" href="/seeding/">
-          <span class="h">Cloud seeding</span>
-          <span class="b">A PX4 SITL sortie releases <b>0.080 kg</b> only after altitude, weather, airspace, traffic, and communications allow it, then precision-lands on marker 4 with <b>9.8 cm</b> horizontal error.</span>
-          <span class="go">Open the sortie →</span>
-        </a>
-        <a class="card" href="/slam/">
-          <span class="h">SLAM &amp; costmap</span>
-          <span class="b">2-D LiDAR SLAM on real PX4/Gazebo scans: odometry drifts <b>14 m</b>, the SLAM path stays within <b>centimetres</b>, and its map feeds a layered costmap and a cost-aware planner.</span>
-          <span class="go">Replay the map building →</span>
-        </a>
-        <a class="card" href="/search-demo/">
-          <span class="h">Search &amp; find</span>
-          <span class="b">A downward-camera drone in PX4/Gazebo finds <b>8 of 8</b> ground targets and locates each to <b>under a metre</b>, using only PX4's own estimate.</span>
-          <span class="go">Watch it in 3D →</span>
-        </a>
-        <a class="card" href="https://github.com/abelxmendoza/PX4-Autonomous-Missions/blob/main/docs/TEST_PLAN.md" target="_blank" rel="noopener">
-          <span class="h">Validation platform</span>
-          <span class="b">CI on every push, a requirement registry with evidence for each claim, fault injection, and a MAVLink codec checked <b>byte-for-byte</b> against the reference library.</span>
-          <span class="go">Read the test plan ↗</span>
-        </a>
-      </div>
-    </section>
-
-    <p style="font:12px/1.65 var(--mono);color:var(--muted);margin:0 0 18px">Scope: software-in-the-loop research and developer tooling. Not a certified flight controller, real-time detect-and-avoid system, or authorization for real-world operations. PX4 supplies the flight stack; this project develops mission coordination, observation and verification around it.</p>
-    <div class="proof">
-      <div><span class="k">Requirement registry</span><span class="v">35 requirements · 3 open</span></div>
-      <div><span class="k">Cloud seeding</span><span class="v">9.8 cm · one completed flight</span></div>
-      <div><span class="k">Test suite</span><span class="v" data-tests>807 Python · 74 browser</span></div>
-      <div><span class="k">Verified against</span><span class="v">PX4 SITL + Gazebo · CI</span></div>
-    </div>
-  </div>
+  <section class="results" id="results" aria-labelledby="results-heading">
+    <h2 id="results-heading">Engineering results</h2>
+    <nav aria-label="Engineering results">
+      <a href="/search/">Search results</a>
+      <a href="/seeding/">Seeding results</a>
+      <a href="/slam/">SLAM &amp; costmap</a>
+      <a href="/bench/">Bench replay</a>
+      <a href="https://github.com/abelxmendoza/PX4-Autonomous-Missions/blob/main/docs/TEST_PLAN.md">Test plan</a>
+    </nav>
+  </section>
 </main>
 
-<footer>
-  <span>PX4 SITL · ROS 2 Humble · Gazebo Harmonic</span>
-  <a href="https://github.com/abelxmendoza/PX4-Autonomous-Missions" target="_blank" rel="noopener">github.com/abelxmendoza</a>
+<footer class="wrap">
+  <span>Built by Abel Mendoza</span>
+  <a href="mailto:abelxmendoza@gmail.com">Contact</a>
 </footer>
-
 </body>
 </html>
