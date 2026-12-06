@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  FLIGHT_LIMITS, createDroneState, sticksToVelocity, sticksActive, stepFlight,
+  FLIGHT_LIMITS, AIRFRAME, GRAVITY, allocate, createDroneState, sticksToVelocity, sticksActive, stepFlight,
   requestMode, applyStickOverride, wrapAngle,
 } from '../flight-model.js';
 import {
@@ -92,33 +92,44 @@ describe('modes', () => {
 });
 
 describe('position-mode flight', () => {
-  it('hovers in place with centred sticks', () => {
+  it('hovers in place with centred sticks, the rotors carrying the weight', () => {
     const s = airborne();
     const { state } = fly(s, CENTRE, 5);
     expect(Math.hypot(state.north, state.east)).toBeLessThan(0.01);
-    expect(Math.abs(state.alt - s.alt)).toBeLessThan(0.01);
+    expect(Math.abs(state.alt - FLIGHT_LIMITS.takeoffAltitude)).toBeLessThan(0.05);
+    const lift = state.rotors.reduce((a, r) => a + r * AIRFRAME.rotorThrust, 0);
+    expect(lift).toBeCloseTo(AIRFRAME.mass * GRAVITY, 1);
   });
 
-  it('reaches the commanded speed and leans into the acceleration', () => {
-    let s = airborne();
-    const first = stepFlight(s, { ...CENTRE, forward: 1 }, DT).state;
-    expect(first.pitch).toBeLessThan(0);                // nose down
-    expect(Math.abs(first.pitch)).toBeLessThanOrEqual(FLIGHT_LIMITS.maxTilt + 1e-9);
-    const { state } = fly(s, { ...CENTRE, forward: 1 }, 4);
-    expect(state.vn).toBeCloseTo(FLIGHT_LIMITS.maxHorizontal, 0);
-    expect(Math.abs(state.pitch)).toBeLessThan(0.05);    // level at steady speed
+  it('reaches the commanded speed by tilting, within the tilt limit', () => {
+    const s = airborne();
+    const early = fly(s, { ...CENTRE, forward: 1 }, 0.3).state;
+    expect(early.pitch).toBeLessThan(-0.05);             // nose down to accelerate
+    let maxTilt = 0;
+    let st = s;
+    for (let t = 0; t < 5; t += DT) {
+      st = stepFlight(st, { ...CENTRE, forward: 1 }, DT).state;
+      maxTilt = Math.max(maxTilt, Math.abs(st.pitch), Math.abs(st.roll));
+    }
+    expect(maxTilt).toBeLessThanOrEqual(FLIGHT_LIMITS.maxTilt + 0.03);
+    expect(st.vn).toBeCloseTo(FLIGHT_LIMITS.maxHorizontal, 0);
+    // At a steady 12 m/s the airframe still leans forward against drag.
+    expect(st.pitch).toBeLessThan(0);
+    expect(Math.abs(st.pitch)).toBeLessThan(0.25);
+    expect(Math.abs(st.alt - FLIGHT_LIMITS.takeoffAltitude)).toBeLessThan(0.3);
   });
 
   it('coasts to a stop after the stick is released', () => {
     let s = fly(airborne(), { ...CENTRE, forward: 1 }, 3).state;
     const stopped = fly(s, CENTRE, 3).state;
-    expect(Math.abs(stopped.vn)).toBeLessThan(0.05);
+    expect(Math.abs(stopped.vn)).toBeLessThan(0.1);
     expect(stopped.north).toBeGreaterThan(s.north);      // carried some momentum
   });
 
   it('yaws at the yaw-rate limit and wraps the heading', () => {
     const { state } = fly(airborne(), { ...CENTRE, yaw: 1 }, 1);
-    expect(state.yaw).toBeCloseTo(FLIGHT_LIMITS.maxYawRate, 1);
+    // The rotors' reaction torque has to spin the airframe up first.
+    expect(Math.abs(state.yaw - FLIGHT_LIMITS.maxYawRate)).toBeLessThan(0.1);
     expect(wrapAngle(3 * Math.PI)).toBeCloseTo(Math.PI);
   });
 });
@@ -175,5 +186,36 @@ describe('keyboard input', () => {
     expect(isFlightKey('ArrowUp')).toBe(true);
     expect(isFlightKey('Tab')).toBe(false);
     expect(ARM_HOLD_S).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('jMAVSim physics and the mixer', () => {
+  it('gives each rotor an equal share for pure thrust', () => {
+    const f = allocate(8, [0, 0, 0], AIRFRAME.rotorThrust);
+    f.forEach(x => expect(x).toBeCloseTo(2));
+  });
+
+  it('keeps every rotor inside its limits and gives up yaw before roll', () => {
+    const f = allocate(15, [0.3, 0, 0.2], AIRFRAME.rotorThrust);
+    f.forEach(x => { expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(AIRFRAME.rotorThrust); });
+    const a = AIRFRAME.armLength / Math.SQRT2;
+    // Roll torque: the left rotors (2, 3) push harder than the right (1, 4).
+    const roll = a * (f[1] + f[2] - f[0] - f[3]);
+    expect(roll).toBeCloseTo(0.3, 2);
+  });
+
+  it('falls when the rotors cannot hold it and rests on the ground', () => {
+    let s = airborne();
+    s = { ...s, mode: 'POSCTL' };
+    const weak = { ...AIRFRAME, rotorThrust: 1.0 };      // 4 N total < 7.8 N weight
+    const { state } = fly(s, CENTRE, 3, {}, { airframe: weak });
+    expect(state.alt).toBe(0);
+    expect(state.landed).toBe(true);
+  });
+
+  it('turns stick input into a coordinated sideways lean', () => {
+    const { state } = fly(airborne(), { ...CENTRE, right: 1 }, 0.4);
+    expect(state.roll).toBeGreaterThan(0.05);            // right side down
+    expect(state.ve).toBeGreaterThan(0);
   });
 });

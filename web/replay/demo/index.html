@@ -130,6 +130,17 @@
   .fly-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
   .fly-grid div{padding:7px 8px;border:1px solid var(--line);background:rgba(105,247,205,.035);}
   .fly-grid span{display:block;color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.08em;}
+  .fly-qgc{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);}
+  .fly-qgc span{flex:1;color:var(--muted);font-size:9px;line-height:1.35;}
+  .fly-qgc span b{color:var(--text);}
+  .fly-qgc[data-status="gcs"]{border-color:var(--accent);}
+  .fly-qgc[data-status="gcs"] span b{color:var(--accent);}
+  .fly-qgc button{flex:none;}
+  .fly-motors{display:grid;grid-template-columns:auto repeat(4,1fr);gap:6px;align-items:end;padding:6px 8px;border:1px solid var(--line);}
+  .fly-motors span{color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.08em;align-self:center;}
+  .fly-motors i{position:relative;display:block;height:30px;background:rgba(105,247,205,.06);font-style:normal;}
+  .fly-motors b{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--amber);opacity:.8;}
+  .fly-motors em{position:relative;display:block;text-align:center;font:700 9px var(--mono);font-style:normal;line-height:30px;color:var(--text);}
   .fly-grid b{display:block;margin-top:3px;font:800 13px var(--mono);font-variant-numeric:tabular-nums;}
   .fly-buttons{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
   .fly-buttons button,.fly-exit{min-height:34px;font-size:10px;}
@@ -139,7 +150,7 @@
   .fly-note{margin:0;color:var(--amber);}
   @media(max-width:760px){
     .fly-panel{top:auto;bottom:12px;right:12px;left:12px;width:auto;max-height:46dvh;}
-    .fly-keys{display:none;}
+    .fly-keys,.fly-qgc{display:none;}
     body.fly-mode .decision{display:none!important;}  /* the pilot panel shows the mode */
   }
   body.menu-open .hud,
@@ -617,6 +628,7 @@
 <script src="../swarm-replay.js"></script>
 <script src="../flight-model.js"></script>
 <script src="../flight-input.js"></script>
+<script src="../qgc-link.js"></script>
 <script>
 'use strict';
 

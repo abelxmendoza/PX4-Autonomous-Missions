@@ -36,7 +36,7 @@ const FlyMode = (() => {
   panel.setAttribute('role', 'region');
   panel.setAttribute('aria-label', 'Manual flight');
   panel.innerHTML = `
-    <div class="fly-badge" title="A flight model running in your browser. Not PX4 and not flight evidence.">SIM · browser flight model</div>
+    <div class="fly-badge" title="jMAVSim quadcopter physics with a PX4-style controller, running in your browser. Not PX4 and not flight evidence.">SIM · jMAVSim physics</div>
     <div class="fly-mode-row"><span id="flyMode" class="fly-mode">DISARMED</span><span id="flyPreset" class="fly-preset">normal</span></div>
     <div class="fly-arm" id="flyArmWrap"><div id="flyArm" class="fly-arm-bar"></div><span id="flyArmText">Hold Space to take off</span></div>
     <div class="fly-grid">
@@ -44,6 +44,14 @@ const FlyMode = (() => {
       <div><span>Speed</span><b id="flySpd">0.0 m/s</b></div>
       <div><span>Climb</span><b id="flyVs">0.0 m/s</b></div>
       <div><span>Heading</span><b id="flyHdg">000°</b></div>
+    </div>
+    <div class="fly-motors" title="Motor outputs, PX4 quad X order: 1 front-right, 2 rear-left, 3 front-left, 4 rear-right">
+      <span>Motors</span>
+      <i><b id="flyM1"></b><em>1</em></i><i><b id="flyM2"></b><em>2</em></i><i><b id="flyM3"></b><em>3</em></i><i><b id="flyM4"></b><em>4</em></i>
+    </div>
+    <div class="fly-qgc" id="flyQgc" data-status="off">
+      <span id="flyQgcText"><b>QGroundControl</b> · not connected</span>
+      <button type="button" data-fly="qgc" id="flyQgcBtn">Connect QGC</button>
     </div>
     <div class="fly-buttons">
       <button type="button" data-fly="arm">Take off</button>
@@ -76,6 +84,7 @@ const FlyMode = (() => {
     btn.blur();
     const what = btn.dataset.fly;
     if (what === 'exit') exit();
+    else if (what === 'qgc') toggleQgc();
     else if (what === 'arm') takeOff();
     else act(what);
   });
@@ -100,8 +109,40 @@ const FlyMode = (() => {
   function takeOff() {
     if (state.mode !== 'DISARMED') return;
     state = requestMode(state, 'TAKEOFF');
-    say('<strong>TAKING OFF</strong> → climbing to 2.5 m, then the sticks are yours');
+    say(`<strong>TAKING OFF</strong> → climbing to ${limits().takeoffAltitude} m, then the sticks are yours`);
   }
+
+  // ---- QGroundControl (qgc-link.js + qgc-bridge/bridge.js) -------------------
+  function limits() {
+    return { ...FLIGHT_LIMITS, ...QgcLink.limits };
+  }
+
+  const QGC_TEXT = {
+    off: '<b>QGroundControl</b> · not connected',
+    connecting: '<b>QGroundControl</b> · connecting to the bridge…',
+    failed: '<b>QGroundControl</b> · no bridge. Run <code>npm run qgc-bridge</code> in web/replay',
+    bridge: '<b>Bridge connected</b> · waiting for QGroundControl on UDP 14550',
+    gcs: '<b>QGroundControl connected</b> · it sees this drone and can fly it',
+  };
+  function showQgc(status) {
+    el('flyQgc').dataset.status = status;
+    el('flyQgcText').innerHTML = QGC_TEXT[status] || QGC_TEXT.off;
+    el('flyQgcBtn').textContent = status === 'off' || status === 'failed' ? 'Connect QGC' : 'Disconnect';
+    if (status === 'gcs') say('<strong>QGROUNDCONTROL</strong> → connected; it can arm, take off, land and fly this SIM drone');
+  }
+  function toggleQgc() {
+    if (QgcLink.status === 'off' || QgcLink.status === 'failed') QgcLink.connect();
+    else QgcLink.disconnect();
+  }
+  QgcLink.on('status', showQgc);
+  QgcLink.on('command', action => {
+    if (!active || !state) return;
+    if (action === 'takeoff') takeOff();
+    else if (action === 'land' || action === 'hold') act(action);
+    else if (action === 'posctl' && state.mode !== 'DISARMED') state = requestMode(state, 'POSCTL');
+    else if (action === 'disarm') state = requestMode(state, 'DISARMED');
+  });
+  if (/[?&]qgc=1\b/.test(location.search)) QgcLink.connect();
 
   function act(action) {
     if (action === 'camera') { cycleView(); return; }
@@ -153,6 +194,7 @@ const FlyMode = (() => {
     setText(el('flyVs'), state.vu.toFixed(1) + ' m/s');
     const hdg = ((state.yaw * 180 / Math.PI) % 360 + 360) % 360;
     setText(el('flyHdg'), String(Math.round(hdg) % 360).padStart(3, '0') + '°');
+    state.rotors.forEach((r, i) => { el('flyM' + (i + 1)).style.height = Math.round(r * 100) + '%'; });
     const disarmed = state.mode === 'DISARMED';
     el('flyArmWrap').hidden = !disarmed;
     el('flyArm').style.width = Math.min(100, armHeld / ARM_HOLD_S * 100) + '%';
@@ -224,6 +266,7 @@ const FlyMode = (() => {
     if (fusionLine) fusionLine.visible = false;
     lidarGroup.visible = false;
     fenceBox.visible = true;
+    waypointObjects.forEach(o => { o.visible = false; });
     resetToPad();
     viewMode = 'chase';
     updateChaseCamera(true);
@@ -272,6 +315,7 @@ const FlyMode = (() => {
     if (fusionLine) fusionLine.visible = true;
     lidarGroup.visible = hud.toggleLidar.checked;
     fenceBox.visible = el('toggleFence').checked;
+    waypointObjects.forEach(o => { o.visible = true; });
     viewMode = IS_MOBILE ? VIEW_MAP : VIEW_ORBIT;
     applyViewMode();
   }
@@ -301,10 +345,14 @@ const FlyMode = (() => {
       armHeld = 0;
       armStartedAt = 0;
     }
-    sticks = rampSticks(sticks, sticksFromKeys(held), dt);
+    // Keyboard first; QGC's joystick when no flight key is held.
+    const keyTarget = sticksFromKeys(held);
+    const qgcSticks = QgcLink.currentSticks(now);
+    if (qgcSticks && !sticksActive(keyTarget, 0)) sticks = qgcSticks;
+    else sticks = rampSticks(sticks, keyTarget, dt);
     state = applyStickOverride(state, sticks);
     const world = { obstacles: activeObstacles, fence: FENCE };
-    const opts = { scale: SPEED_PRESETS[presetIndex].scale };
+    const opts = { scale: SPEED_PRESETS[presetIndex].scale, limits: limits() };
     acc += dt;
     while (acc >= SUBSTEP) {
       acc -= SUBSTEP;
@@ -326,6 +374,7 @@ const FlyMode = (() => {
     if (viewMode === 'chase') updateChaseCamera(false);
     if (viewMode === 'orbit') controls.target.lerp(drone.position, 0.1);
     updatePanel(now);
+    QgcLink.publish(state, now);
   }
 
   window.addEventListener('resize', () => {
