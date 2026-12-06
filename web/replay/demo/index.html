@@ -148,6 +148,86 @@
   .fly-keys dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:8px 0 0;}
   .fly-keys dt{color:var(--text);font-weight:700;}.fly-keys dd{margin:0;color:var(--muted);}
   .fly-note{margin:0;color:var(--amber);}
+
+  /* Manual flight is a headline feature: a header button, a hero card in the
+     mission menu, an FPV window and a controls guide (fly-mode.js). */
+  .fly-now{display:flex;align-items:center;gap:7px;min-height:40px;padding:4px 16px;background:var(--amber);border-color:var(--amber);
+    color:var(--ink);font:800 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;box-shadow:0 0 24px rgba(255,181,71,.28);}
+  .fly-now:hover{background:#ffc874;border-color:#ffc874;}
+  body.fly-mode .fly-now{display:none;}
+  .fly-hero{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 18px;width:100%;margin:0 0 18px;padding:16px 18px;text-align:left;
+    min-height:0;background:linear-gradient(100deg,rgba(255,181,71,.16),rgba(255,181,71,.04) 60%);border:1px solid var(--amber);border-radius:2px;
+    box-shadow:inset 4px 0 0 var(--amber);}
+  .fly-hero:hover{background:linear-gradient(100deg,rgba(255,181,71,.26),rgba(255,181,71,.08) 60%);border-color:#ffc874;}
+  .fly-hero-kicker{grid-column:1;font:800 9px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--amber);}
+  .fly-hero-title{grid-column:1;font:800 22px/1.1 var(--display);letter-spacing:-.02em;text-transform:none;color:var(--text);}
+  .fly-hero-text{grid-column:1;font:13px/1.45 var(--display);letter-spacing:0;text-transform:none;color:var(--muted);}
+  .fly-hero-go{grid-column:2;grid-row:1 / span 3;padding:12px 16px;background:var(--amber);color:var(--ink);font:800 11px var(--mono);
+    letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;}
+  @media(max-width:560px){.fly-hero{grid-template-columns:1fr;}.fly-hero-go{grid-column:1;grid-row:auto;justify-self:start;margin-top:6px;}}
+
+  .fly-sticks{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+  .fly-stick{position:relative;height:64px;border:1px solid var(--line);background:
+    linear-gradient(var(--line),var(--line)) center/1px 100% no-repeat,linear-gradient(90deg,var(--line),var(--line)) center/100% 1px no-repeat,rgba(105,247,205,.03);}
+  .fly-stick i{position:absolute;left:calc(50% - 7px);top:calc(50% - 7px);width:14px;height:14px;border-radius:50%;background:var(--mint);
+    box-shadow:0 0 10px var(--mint);transition:transform .05s linear;}
+  .fly-stick span{position:absolute;left:5px;bottom:3px;color:var(--muted);font:700 8px var(--mono);letter-spacing:.08em;text-transform:uppercase;}
+  .fly-buttons button.on{border-color:var(--mint);color:var(--mint);}
+  .fly-guide-btn{grid-column:1 / -1;border-color:var(--amber)!important;color:var(--amber);}
+
+  .fly-guide{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:18px;
+    background:rgba(2,6,7,.72);backdrop-filter:blur(6px);}
+  .fly-guide[hidden]{display:none;}
+  .fly-guide-card{width:min(760px,100%);max-height:calc(100dvh - 36px);overflow:auto;padding:24px 26px;background:var(--panel-solid);
+    border:1px solid var(--panel-b);box-shadow:0 30px 90px rgba(0,0,0,.6);font:12px/1.5 var(--display);}
+  .fly-guide-card h2{margin:0 0 8px;font:800 30px/1.1 var(--display);letter-spacing:-.03em;}
+  .fly-guide-lede{margin:0 0 16px;color:var(--muted);font-size:14px;}
+  .fly-guide-lede b{color:var(--text);}
+  .fly-guide-pads{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;}
+  .fly-pad{padding:12px;border:1px solid var(--line);background:rgba(105,247,205,.03);}
+  .fly-pad h3{margin:0 0 10px;font:800 13px var(--display);}
+  .fly-pad h3 span{margin-left:6px;color:var(--mint);font:700 9px var(--mono);letter-spacing:.12em;text-transform:uppercase;}
+  .fly-pad p{margin:10px 0 0;color:var(--muted);font-size:12px;}
+  .fly-pad-keys{display:grid;grid-template-columns:repeat(3,44px);gap:5px;justify-content:center;}
+  .fly-guide kbd{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:40px;padding:0 8px;border:1px solid rgba(134,255,222,.35);
+    border-bottom-width:3px;border-radius:4px;background:#0f2223;color:var(--text);font:800 14px var(--mono);transition:background .08s,color .08s,transform .08s;}
+  .fly-guide kbd.wide{min-width:64px;font-size:11px;}
+  .fly-guide kbd.on{background:var(--mint);color:var(--ink);border-color:var(--mint);transform:translateY(2px);box-shadow:0 0 16px rgba(105,247,205,.5);}
+  .fly-guide-switches{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin-bottom:14px;}
+  .fly-guide-switches div{display:flex;align-items:center;gap:10px;}
+  .fly-guide-switches kbd{flex:none;height:32px;font-size:12px;}
+  .fly-guide-switches span{color:var(--muted);}
+  .fly-guide-steps{margin:0 0 10px;padding-left:20px;color:var(--muted);}
+  .fly-guide-steps li{margin:3px 0;}
+  .fly-guide-steps b{color:var(--text);}
+  .fly-guide-try{margin:0;color:var(--amber);font:700 10px var(--mono);letter-spacing:.06em;}
+  @media(max-width:640px){.fly-guide-pads,.fly-guide-switches{grid-template-columns:1fr;}}
+
+  .fpv-window{position:fixed;left:max(18px, env(safe-area-inset-left));bottom:max(18px, env(safe-area-inset-bottom));z-index:14;
+    width:clamp(260px,30vw,420px);aspect-ratio:16/9;border:1px solid var(--panel-b);box-shadow:0 18px 60px rgba(0,0,0,.5);
+    pointer-events:none;}
+  .fpv-window[hidden]{display:none;}
+  body.fly-mode .decision{left:calc(max(18px, env(safe-area-inset-left)) + clamp(260px,30vw,420px) + 18px);}
+  .fpv-view{position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;background:transparent;border:0;cursor:zoom-in;pointer-events:auto;}
+  .fpv-view:hover{background:transparent;transform:none;outline:1px solid var(--mint);}
+  .fpv-bar{position:absolute;left:0;right:0;bottom:100%;display:flex;justify-content:space-between;padding:4px 7px;background:rgba(6,16,17,.9);
+    border:1px solid var(--panel-b);border-bottom:0;font:800 9px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text);}
+  .fpv-rec{color:var(--danger);}
+  .fpv-rec b{color:var(--text);font-variant-numeric:tabular-nums;}
+  .fpv-window.chase .fpv-rec{visibility:hidden;}
+  .fpv-cross{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;pointer-events:none;
+    background:linear-gradient(var(--mint),var(--mint)) center/1px 10px no-repeat,linear-gradient(90deg,var(--mint),var(--mint)) center/10px 1px no-repeat;
+    border:1px solid rgba(105,247,205,.55);border-radius:50%;opacity:.85;}
+  .fpv-window.chase .fpv-cross{display:none;}
+  .fpv-hud{position:absolute;left:6px;right:6px;bottom:5px;display:flex;justify-content:space-between;pointer-events:none;
+    font:800 10px var(--mono);letter-spacing:.06em;color:var(--mint);text-shadow:0 1px 2px #000;font-variant-numeric:tabular-nums;}
+  @media(max-width:760px){
+    .fpv-window{top:calc(var(--header-bottom, 120px) + 28px);bottom:auto;width:min(46vw,240px);}
+    .fly-guide-btn{display:none;}
+    .fpv-bar{font-size:8px;letter-spacing:.06em;white-space:nowrap;}
+    .fly-now{padding:4px 10px;white-space:nowrap;}
+    .fly-now .long{display:none;}
+  }
   @media(max-width:760px){
     .fly-panel{top:auto;bottom:12px;right:12px;left:12px;width:auto;max-height:46dvh;}
     .fly-keys,.fly-qgc{display:none;}
@@ -431,6 +511,7 @@
       </div>
       <div class="header-tools">
         <div class="live-pill"><i></i> recorded telemetry</div>
+        <button type="button" id="flyNowBtn" class="fly-now" title="Fly a drone yourself with the keyboard">✈ Fly<span class="long"> a drone</span></button>
         <button type="button" id="missionPickerBtn" aria-expanded="true" aria-controls="missionPicker" aria-haspopup="dialog">Missions</button>
         <select id="missionSelect" hidden aria-hidden="true" tabindex="-1"></select>
       </div>
@@ -453,6 +534,12 @@
       <p class="mission-kicker">Flight replay</p>
       <h2 id="missionMenuTitle">One drone fails</h2>
       <p id="missionMenuBlurb" class="mission-menu-blurb">If one drone drops out, the job should still finish, and a separate check should be able to say whether it really did.</p>
+      <button type="button" id="missionFlyHero" class="fly-hero">
+        <span class="fly-hero-kicker">Manual flight · in your browser</span>
+        <span class="fly-hero-title">Fly a drone yourself</span>
+        <span class="fly-hero-text">RC-style keyboard sticks, a live FPV camera window and jMAVSim quadcopter physics. QGroundControl can connect too.</span>
+        <span class="fly-hero-go">✈ Take the controls</span>
+      </button>
       <div id="missionCards" class="mission-board"></div>
       <div class="mission-actions">
         <button type="button" id="missionStart" class="primary">Start · One drone fails</button>
@@ -1583,6 +1670,8 @@ function launchSelected(guided) {
 
 document.getElementById('missionStart').addEventListener('click', () => launchSelected(true));
 document.getElementById('missionFree').addEventListener('click', () => FlyMode.enter());
+document.getElementById('missionFlyHero').addEventListener('click', () => FlyMode.enter());
+document.getElementById('flyNowBtn').addEventListener('click', () => FlyMode.enter());
 
 function enterStoryMode() {
   showGuide(true);
@@ -1920,6 +2009,7 @@ function animate() {
   const ctrls = activeControls();
   if (ctrls) ctrls.update();
   renderer.render(scene, activeCamera());
+  if (typeof FlyMode !== 'undefined' && FlyMode.active) FlyMode.renderInset();
 }
 
 // ---------------------------------------------------------------------------

@@ -25,7 +25,46 @@ const ACTION_KEYS = {
   KeyQ: 'slower',
   KeyE: 'faster',
   KeyR: 'reset',
+  KeyV: 'fpv',
 };
+
+// The pilot's controls guide, grouped the way an RC transmitter is: the
+// left stick, the right stick, then the switches. The page draws the guide
+// from this table, and a test checks it names every key above, so the
+// guide cannot drift from the real bindings.
+const CONTROL_GUIDE = [
+  {
+    group: 'Left stick', note: 'Throttle and yaw (RC Mode 2)',
+    keys: [
+      { codes: ['KeyW'], label: 'W', does: 'Climb' },
+      { codes: ['KeyS'], label: 'S', does: 'Descend' },
+      { codes: ['KeyA'], label: 'A', does: 'Turn left (yaw)' },
+      { codes: ['KeyD'], label: 'D', does: 'Turn right (yaw)' },
+    ],
+  },
+  {
+    group: 'Right stick', note: 'Pitch and roll. Arrows or I J K L',
+    keys: [
+      { codes: ['ArrowUp', 'KeyI'], label: '↑', does: 'Fly forward' },
+      { codes: ['ArrowDown', 'KeyK'], label: '↓', does: 'Fly backward' },
+      { codes: ['ArrowLeft', 'KeyJ'], label: '←', does: 'Slide left' },
+      { codes: ['ArrowRight', 'KeyL'], label: '→', does: 'Slide right' },
+    ],
+  },
+  {
+    group: 'Switches', note: 'One press each',
+    keys: [
+      { codes: ['Space'], label: 'Space', does: 'Hold 1 s to arm and take off' },
+      { codes: ['KeyH'], label: 'H', does: 'Hold position (hover)' },
+      { codes: ['KeyG'], label: 'G', does: 'Land and disarm' },
+      { codes: ['KeyC'], label: 'C', does: 'Main view: chase, FPV, orbit, map' },
+      { codes: ['KeyV'], label: 'V', does: 'Show or hide the FPV window' },
+      { codes: ['KeyQ'], label: 'Q', does: 'Slower speed preset' },
+      { codes: ['KeyE'], label: 'E', does: 'Faster speed preset' },
+      { codes: ['KeyR'], label: 'R', does: 'Back to the launch pad' },
+    ],
+  },
+];
 
 const ARM_HOLD_S = 1.0;
 const STICK_RAMP_PER_S = 4;   // keyboard sticks reach full deflection in 0.25 s
@@ -65,7 +104,7 @@ function isFlightKey(code) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    STICK_KEYS, ACTION_KEYS, ARM_HOLD_S, STICK_RAMP_PER_S,
+    STICK_KEYS, ACTION_KEYS, CONTROL_GUIDE, ARM_HOLD_S, STICK_RAMP_PER_S,
     sticksFromKeys, rampSticks, actionForKey, isFlightKey,
   };
 }

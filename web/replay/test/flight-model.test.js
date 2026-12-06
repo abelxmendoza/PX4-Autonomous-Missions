@@ -5,6 +5,7 @@ import {
 } from '../flight-model.js';
 import {
   sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S,
+  STICK_KEYS, ACTION_KEYS, CONTROL_GUIDE,
 } from '../flight-input.js';
 
 const CENTRE = { throttle: 0, yaw: 0, forward: 0, right: 0 };
@@ -186,6 +187,14 @@ describe('keyboard input', () => {
     expect(isFlightKey('ArrowUp')).toBe(true);
     expect(isFlightKey('Tab')).toBe(false);
     expect(ARM_HOLD_S).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the controls guide names every bound key exactly once', () => {
+    const inGuide = CONTROL_GUIDE.flatMap(g => g.keys.flatMap(k => k.codes));
+    const bound = [...Object.keys(STICK_KEYS), ...Object.keys(ACTION_KEYS)];
+    expect([...inGuide].sort()).toEqual([...bound].sort());
+    expect(new Set(inGuide).size).toBe(inGuide.length);
+    expect(actionForKey('KeyV')).toBe('fpv');
   });
 });
 
