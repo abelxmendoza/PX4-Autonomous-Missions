@@ -34,7 +34,7 @@ def make_waypoint(lat, lon, alt, fly_through=True, loiter=0):
     )
 
 async def log_telemetry(drone, stop_event):
-    log_file = f"/home/azrael/Desktop/px4-autonomous-mission/flight_log_{time.strftime('%Y%m%d_%H%M%S')}.csv"
+    log_file = f"flight_log_{time.strftime('%Y%m%d_%H%M%S')}.csv"
     with open(log_file, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["time", "latitude", "longitude", "alt_abs_m", "alt_rel_m"])

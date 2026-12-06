@@ -65,7 +65,7 @@ finish_demo() {
   latest_log="$(find "$ROOT" -maxdepth 1 -type f -name 'flight_log_mission_*.csv' -newer "$RUN_MARKER" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)"
   if [[ -n "$latest_log" ]]; then
     report="$ARTIFACT_DIR/flight_report_$(date +%Y%m%d_%H%M%S).png"
-    python3 "$ROOT/plot_flight.py" --log "$latest_log" --output "$report" --no-show || true
+    python3 "$ROOT/examples/mavsdk/plot_flight.py" --log "$latest_log" --output "$report" --no-show || true
     echo
     echo "Demo artifacts"
     echo "  Telemetry: $latest_log"

@@ -54,11 +54,11 @@ MAVSDK scripts (mission.py / offboard_avoidance.py)
 
 | File | Description |
 |------|-------------|
-| `mission.py` | Lawnmower grid scan — 3×3 GPS waypoint mission, CSV telemetry |
-| `obstacle_avoidance.py` | Pre-planned 8-waypoint path around all 5 obstacles |
-| `offboard_avoidance.py` | Reactive OFFBOARD loop — geometry detection, NED control |
-| `fly.py` | Minimal takeoff / 10 s hover / land test |
-| `plot_flight.py` | Post-flight plot (GPS or mission NED logs) |
+| `examples/mavsdk/mission.py` | Lawnmower grid scan — 3×3 GPS waypoint mission, CSV telemetry |
+| `examples/mavsdk/obstacle_avoidance.py` | Pre-planned 8-waypoint path around all 5 obstacles |
+| `examples/mavsdk/offboard_avoidance.py` | Reactive OFFBOARD loop — geometry detection, NED control |
+| `examples/mavsdk/fly.py` | Minimal takeoff / 10 s hover / land test |
+| `examples/mavsdk/plot_flight.py` | Post-flight plot (GPS or mission NED logs) |
 
 ### Simulation & Config
 
@@ -578,10 +578,10 @@ ros2 run px4_offboard offboard_mission --ros-args \
 # Start MAVSDK server (install from MAVSDK releases — not bundled)
 mavsdk_server udpin://0.0.0.0:14540
 
-python3 mission.py
-python3 obstacle_avoidance.py
-python3 offboard_avoidance.py
-python3 fly.py
+python3 examples/mavsdk/mission.py
+python3 examples/mavsdk/obstacle_avoidance.py
+python3 examples/mavsdk/offboard_avoidance.py
+python3 examples/mavsdk/fly.py
 ```
 
 ### Simulation only (PX4 + Gazebo + MAVROS2)
@@ -619,7 +619,7 @@ ros2 topic echo /px4_offboard/obstacle_dir
 MAVSDK scripts and `offboard_mission` write timestamped CSV logs (`flight_log_*.csv` / `flight_log_mission_*.csv`).
 
 ```bash
-python3 plot_flight.py   # → flight_plot.png (auto-detects GPS vs NED schema)
+python3 examples/mavsdk/plot_flight.py   # → flight_plot.png in the repository root (auto-detects GPS vs NED schema)
 ```
 
 Mission logs include state, NED position, setpoint, obstacle flag, and waypoint index.
