@@ -7,6 +7,7 @@
 // same map. The launch pads sit on north 0, east -10..10: every world keeps
 // that strip clear. Pure functions, no DOM; loaded as a plain <script> and
 // as CommonJS by the Vitest suite.
+// (The Flight Deck has its own single-drone worlds in worlds.js.)
 
 const WORLD_KINDS = ['course', 'maze', 'forest'];
 

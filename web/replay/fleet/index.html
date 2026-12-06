@@ -200,7 +200,7 @@
 <script>
 (() => {
   // The world: the obstacle course from worlds/obstacle_world.sdf, or a
-  // generated maze or forest (worlds.js). ?world=maze&seed=7 picks one.
+  // generated maze or forest (fleet-worlds.js). ?world=maze&seed=7 picks one.
   const params = new URLSearchParams(location.search);
   let world = null, fog = null, fogOn = params.get('fog') !== '0';
   const GUIDE_KEY = 'fleet.guideSeen';
