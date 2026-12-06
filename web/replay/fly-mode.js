@@ -65,6 +65,7 @@ const FlyMode = (() => {
     <div class="fly-keys">
       <div class="fly-mini"><kbd>W</kbd><kbd>S</kbd> up/down <kbd>A</kbd><kbd>D</kbd> turn</div>
       <div class="fly-mini"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> fly <kbd>G</kbd> land</div>
+      <div class="fly-mini"><kbd>Click</kbd> the ground to fly there</div>
       <button type="button" data-fly="guide" class="fly-guide-btn">Flying controls guide <kbd>?</kbd></button>
     </div>
     <p id="flyTouchNote" class="fly-note" hidden>Touch sticks and gamepads arrive in the next update. For now, fly with a keyboard.</p>
@@ -122,6 +123,7 @@ const FlyMode = (() => {
         <li><kbd data-code="KeyG">G</kbd> <span><b>Land</b> and disarm. <kbd data-code="KeyH">H</kbd> holds in place</span></li>
       </ol>
       <div class="fly-guide-more">
+        <span><kbd class="wide">Click</kbd> the ground or the map: the drone flies there and holds</span>
         <span><kbd data-code="KeyV">V</kbd> FPV camera window</span>
         <span><kbd data-code="KeyC">C</kbd> main camera: chase · FPV · orbit · map</span>
         <span><kbd data-code="KeyQ">Q</kbd><kbd data-code="KeyE">E</kbd> slower · faster</span>
@@ -244,6 +246,96 @@ const FlyMode = (() => {
     placeDrone();
   }
 
+  // ---- click-to-go ----------------------------------------------------------------
+  // Click the ground (in any view, without dragging) and the drone flies
+  // there and holds: PX4's "go to location". It climbs over buildings on
+  // the way, and any stick, Hold or Land cancels it. Clicking while on the
+  // ground takes off first.
+  let pendingGoto = null;          // a click made before take-off finished
+  const GOTO_COLOR = 0xffb547;
+  const gotoMarker = new THREE.Group();
+  {
+    const mat = new THREE.MeshBasicMaterial({ color: GOTO_COLOR, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.25, 48), mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), mat);
+    dot.rotation.x = -Math.PI / 2;
+    dot.position.y = 0.05;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 8), mat);
+    pole.name = 'pole';
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), mat);
+    tip.name = 'tip';
+    gotoMarker.add(ring, dot, pole, tip);
+  }
+  const gotoLineGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+  const gotoLine = new THREE.Line(gotoLineGeom, new THREE.LineDashedMaterial({ color: GOTO_COLOR, dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: 0.85 }));
+  gotoMarker.visible = gotoLine.visible = false;
+  scene.add(gotoMarker, gotoLine);
+
+  function showGotoMarker() {
+    const g = (state && state.goto) || pendingGoto;
+    if (!active || !g) { gotoMarker.visible = gotoLine.visible = false; return; }
+    gotoMarker.visible = gotoLine.visible = true;
+    gotoMarker.position.copy(toWorld(g.north, g.east, 0));
+    const pole = gotoMarker.getObjectByName('pole');
+    pole.scale.y = g.alt;
+    pole.position.y = g.alt / 2;
+    gotoMarker.getObjectByName('tip').position.y = g.alt;
+    const pos = gotoLineGeom.attributes.position;
+    pos.setXYZ(0, drone.position.x, drone.position.y, drone.position.z);
+    const end = toWorld(g.north, g.east, -g.alt);
+    pos.setXYZ(1, end.x, end.y, end.z);
+    pos.needsUpdate = true;
+    gotoLine.computeLineDistances();
+  }
+
+  function compass(dn, de) {
+    const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+    return names[Math.round(((Math.atan2(de, dn) * 180 / Math.PI + 360) % 360) / 45) % 8];
+  }
+
+  function goTo(north, east) {
+    const world = { obstacles: activeObstacles, fence: FENCE };
+    const target = planGoto(state, north, east, world, limits());
+    const dist = Math.hypot(target.north - state.north, target.east - state.east);
+    const over = target.over ? `, climbing to ${target.alt.toFixed(1)} m to clear ${target.over}` : '';
+    if (state.mode === 'DISARMED' || state.mode === 'TAKEOFF') {
+      pendingGoto = target;
+      if (state.mode === 'DISARMED') takeOff();
+      say(`<strong>GO TO</strong> → taking off first, then ${dist.toFixed(0)} m ${compass(target.north - state.north, target.east - state.east)}${over}`);
+      return;
+    }
+    if (state.mode === 'LAND') {
+      say('<strong>LANDING</strong> → take off again to fly somewhere new');
+      return;
+    }
+    pendingGoto = null;
+    state = requestGoto(state, target);
+    say(`<strong>GO TO</strong> → ${dist.toFixed(0)} m ${compass(target.north - state.north, target.east - state.east)}${over}. Any stick takes over`);
+  }
+
+  const raycaster = new THREE.Raycaster();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const hit = new THREE.Vector3();
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    down = active && e.button === 0 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+  });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!active || !down || e.button !== 0 || !state) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    const quick = performance.now() - down.t < 600;
+    down = null;
+    if (moved > 6 || !quick || !guide.hidden || !missionPicker.hidden) return;   // a drag turns the view
+    const r = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, activeCamera());
+    if (!raycaster.ray.intersectPlane(groundPlane, hit)) return;
+    if (raycaster.ray.origin.distanceTo(hit) > 400) return;   // the horizon
+    goTo(-hit.z, hit.x);   // world (x, y, z) = (east, up, -north)
+  });
+
   function takeOff() {
     if (state.mode !== 'DISARMED') return;
     state = requestMode(state, 'TAKEOFF');
@@ -283,6 +375,7 @@ const FlyMode = (() => {
   if (/[?&]qgc=1\b/.test(location.search)) QgcLink.connect();
 
   function act(action) {
+    if (action === 'hold' || action === 'land' || action === 'reset') pendingGoto = null;
     if (action === 'camera') { cycleView(); return; }
     if (action === 'fpv') { showFpv(!fpvOn); return; }
     if (action === 'guide') { if (guide.hidden) openGuide(); else closeGuide(); return; }
@@ -324,7 +417,7 @@ const FlyMode = (() => {
   function updatePanel(now) {
     if (now - lastPanel < PANEL_INTERVAL_MS) return;
     lastPanel = now;
-    const modeNames = { DISARMED: 'DISARMED', TAKEOFF: 'TAKEOFF', POSCTL: 'POSITION', HOLD: 'HOLD', LAND: 'LAND' };
+    const modeNames = { DISARMED: 'DISARMED', TAKEOFF: 'TAKEOFF', POSCTL: 'POSITION', HOLD: 'HOLD', LAND: 'LAND', GOTO: 'GO TO' };
     const m = el('flyMode');
     setText(m, modeNames[state.mode]);
     m.dataset.mode = state.mode;
@@ -469,6 +562,8 @@ const FlyMode = (() => {
     held.clear();
     sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
     document.body.classList.remove('fly-mode');
+    pendingGoto = null;
+    gotoMarker.visible = gotoLine.visible = false;
     setSourceLabel(false);
     panel.hidden = true;
     hud.decision.classList.remove('active');
@@ -497,7 +592,8 @@ const FlyMode = (() => {
     if (!missionPicker.hidden || !guide.hidden) {
       held.clear();
       sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
-      if (state.mode === 'POSCTL') state = requestMode(state, 'HOLD');
+      if (state.mode === 'POSCTL' || state.mode === 'GOTO') state = requestMode(state, 'HOLD');
+      pendingGoto = null;
     }
     // The arm hold runs on the wall clock so a slow frame rate cannot
     // stretch it, and a dropped keyup cannot leave it half-armed.
@@ -514,7 +610,10 @@ const FlyMode = (() => {
     const qgcSticks = QgcLink.currentSticks(now);
     if (qgcSticks && !sticksActive(keyTarget, 0)) sticks = qgcSticks;
     else sticks = rampSticks(sticks, keyTarget, dt);
+    const before = state.mode;
     state = applyStickOverride(state, sticks);
+    if (before === 'GOTO' && state.mode === 'POSCTL') say('<strong>POSITION</strong> → you took over from the go-to');
+    if (pendingGoto && state.mode === 'POSCTL' && before === 'TAKEOFF') pendingGoto = null;
     const world = { obstacles: activeObstacles, fence: FENCE };
     const opts = { scale: SPEED_PRESETS[presetIndex].scale, limits: limits() };
     acc += dt;
@@ -528,6 +627,11 @@ const FlyMode = (() => {
           say(`<strong>CONTACT ${ev.name}</strong> → the airframe touched the obstacle`);
         } else if (ev.type === 'fence' && now > messageUntil) {
           say('<strong>GEOFENCE</strong> → stopped at the boundary');
+        } else if (ev.type === 'takeoff-complete' && pendingGoto) {
+          state = requestGoto(state, pendingGoto);
+          pendingGoto = null;
+        } else if (ev.type === 'arrived') {
+          say('<strong>ARRIVED</strong> → holding here; click again to go somewhere else');
         } else if (ev.type === 'landed') {
           say('<strong>LANDED</strong> → disarmed; hold Space to fly again');
         }
@@ -535,6 +639,7 @@ const FlyMode = (() => {
     }
     if (!message) lastContact = '';
     placeDrone();
+    showGotoMarker();
     if (viewMode === 'chase') updateChaseCamera(false);
     if (viewMode === 'orbit') controls.target.lerp(drone.position, 0.1);
     updatePanel(now);
