@@ -54,10 +54,19 @@ describe('site links', () => {
     for (const t of truth.targets) expect(existsSync(join(SITE, `search-demo/markers/aruco_${t.id}.png`))).toBe(true);
   });
 
-  it('every page uses the same site tabs and marks exactly one current page', () => {
+  it('the homepage groups replays and evidence and marks its brand link current', () => {
+    const html = readFileSync(join(SITE, 'index.html'), 'utf8');
+    const replays = html.match(/<section id="replays"[\s\S]*?<\/section>/)?.[0] ?? '';
+    const results = html.match(/<section class="results"[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(localRefs(replays)).toEqual(['/demo/', '/search-demo/', '/seeding-demo/']);
+    expect(localRefs(results)).toEqual(['/search/', '/seeding/', '/slam/', '/bench/']);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html).toContain('href="/" aria-current="page"');
+  });
+
+  it('inner pages use the same site tabs and mark the current page', () => {
     const tabs = ['href="/demo/"', 'href="/search-demo/"', 'href="/search/"', 'href="/slam/"', 'href="/seeding/"', 'href="/bench/"'];
     const here = {
-      'index.html': 'href="/" aria-current="page"',
       'demo/index.html': 'href="/demo/" aria-current="page"',
       'search-demo/index.html': 'href="/search-demo/" aria-current="page"',
       'search/index.html': 'href="/search/" aria-current="page"',
@@ -66,7 +75,7 @@ describe('site links', () => {
       'seeding-demo/index.html': 'href="/seeding-demo/" aria-current="page"',
       'bench/index.html': 'href="/bench/" aria-current="page"',
     };
-    for (const page of PAGES) {
+    for (const page of PAGES.filter(page => page !== 'index.html')) {
       const html = readFileSync(join(SITE, page), 'utf8');
       const nav = html.match(/<nav class="site-nav"[\s\S]*?<\/nav>/);
       expect(nav, page).not.toBeNull();
