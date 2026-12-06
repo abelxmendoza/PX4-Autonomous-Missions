@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="theme-color" content="#050a0b"/>
+<title>Fleet Controller (SIM) — Abel Mendoza</title>
+<meta name="description" content="Fly a fleet of up to six simulated PX4-style quadcopters from your keyboard: select drones, save groups, take off, hold and land together."/>
+<link rel="icon" href="../favicon.png" type="image/png"/>
+<link rel="stylesheet" href="../site-nav.css"/>
+<style>
+  :root{--ink:#050a0b;--panel:rgba(6,16,17,.9);--line:rgba(134,255,222,.16);--text:#eef7f3;--muted:#9db1ad;
+    --mint:#69f7cd;--amber:#ffb547;--pink:#ff5da2;--bad:#ff7a6b;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+    --display:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;}
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--ink);color:var(--text);font-family:var(--display);overflow:hidden;}
+  #scene{position:fixed;inset:0;display:block;}
+  body.map-mode #scene{cursor:crosshair;}
+  header{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+    padding:12px 16px;background:linear-gradient(var(--ink),rgba(5,10,11,0));z-index:3;}
+  .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--text);}
+  .brand-mark{width:30px;height:30px;display:grid;place-items:center;background:var(--mint);color:var(--ink);font:900 11px var(--mono);}
+  .brand h1{margin:0;font:720 14px var(--display);white-space:nowrap;} .brand .dim{color:var(--muted);font-weight:450;}
+  .sim-pill{font:700 10px var(--mono);letter-spacing:.1em;color:var(--amber);border:1px solid var(--amber);padding:4px 8px;}
+  .panel{position:fixed;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(6px);z-index:2;}
+  .k{font:700 9px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);}
+  kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 1px;border:1px solid rgba(238,247,243,.35);border-bottom-width:2px;
+    border-radius:4px;font:700 10px var(--mono);color:var(--text);text-align:center;background:rgba(255,255,255,.04);}
+  #roster{top:112px;left:14px;width:300px;padding:12px;max-height:calc(100% - 200px);overflow:auto;}
+  .roster-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;}
+  .world-row select,.roster-head select{background:var(--ink);color:var(--text);border:1px solid var(--line);font:12px var(--mono);padding:3px 4px;}
+  .world-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;}
+  .world-row button{background:transparent;border:1px solid var(--line);color:var(--text);font:11px var(--mono);padding:4px 8px;cursor:pointer;}
+  .world-row button:hover{border-color:var(--mint);}
+  .world-row button:disabled{opacity:.4;cursor:default;}
+  .fog-toggle{display:flex;align-items:center;gap:4px;cursor:pointer;}
+  .drone-row{display:grid;grid-template-columns:14px 34px 1fr 54px 52px;gap:6px;align-items:center;width:100%;
+    padding:7px 8px;margin-top:4px;background:transparent;border:1px solid var(--line);color:var(--text);cursor:pointer;
+    font:12px var(--mono);text-align:left;}
+  .drone-row:hover{border-color:rgba(105,247,205,.5);}
+  .drone-row.sel{background:rgba(105,247,205,.10);border-color:var(--mint);}
+  .drone-row.focus{box-shadow:inset 3px 0 0 var(--amber);}
+  .drone-row i{width:10px;height:10px;border-radius:50%;display:block;}
+  .drone-row b{font-weight:800;} .drone-row .m{color:var(--muted);font-size:10.5px;}
+  .drone-row .m[data-mode="POSCTL"],.drone-row .m[data-mode="TAKEOFF"]{color:var(--mint);}
+  .drone-row .m[data-mode="HOLD"]{color:var(--amber);} .drone-row .m[data-mode="LAND"]{color:var(--pink);}
+  .drone-row .grp{color:var(--amber);font-size:10px;}
+  .groups{display:flex;gap:6px;margin-top:10px;}
+  .groups button{flex:1;background:transparent;border:1px solid var(--line);color:var(--text);padding:6px 4px;cursor:pointer;font:11px var(--mono);}
+  .groups button.has{border-color:var(--amber);color:var(--amber);}
+  .groups button:hover{border-color:var(--mint);}
+  .roster-note{margin:10px 0 0;color:var(--muted);font-size:11px;line-height:1.45;}
+  #cmd{left:50%;bottom:14px;transform:translateX(-50%);padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 28px);}
+  #cmd button{background:transparent;border:1px solid var(--line);color:var(--text);padding:9px 12px;cursor:pointer;font:700 12px var(--mono);}
+  #cmd button:hover{border-color:var(--mint);}
+  #cmd button.allhold{background:rgba(255,122,107,.16);border-color:var(--bad);color:#ffd4cf;}
+  #cmd button kbd{margin-left:6px;}
+  #status{top:112px;right:14px;width:270px;padding:12px 14px;}
+  .stat{display:flex;justify-content:space-between;font:12px var(--mono);padding:4px 0;border-bottom:1px solid var(--line);}
+  .stat b{font-weight:700;} .stat.warn b{color:var(--bad);}
+  .keys{margin-top:10px;color:var(--muted);font-size:11px;line-height:1.9;}
+  .guide-btn{margin-top:8px;width:100%;background:transparent;border:1px solid var(--mint);color:var(--mint);padding:8px;cursor:pointer;font:700 12px var(--mono);}
+  #alert{position:fixed;top:112px;left:50%;transform:translateX(-50%);z-index:3;padding:8px 14px;font:700 12px var(--mono);
+    background:rgba(255,122,107,.18);border:1px solid var(--bad);color:#ffd4cf;}
+  #guide{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:rgba(2,6,7,.72);}
+  #guide[hidden]{display:none;}
+  .guide-card{width:min(640px,calc(100% - 28px));max-height:calc(100% - 40px);overflow:auto;background:#071213;border:1px solid var(--mint);padding:22px 24px;}
+  .guide-card h2{margin:4px 0 12px;font:800 26px var(--display);color:var(--mint);}
+  .guide-card table{width:100%;border-collapse:collapse;font-size:13px;}
+  .guide-card td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top;}
+  .guide-card td:first-child{white-space:nowrap;width:42%;}
+  .guide-card .note{color:var(--amber);font:11px var(--mono);margin:12px 0;}
+  .guide-card .go{background:var(--mint);color:var(--ink);border:0;padding:11px 18px;font:800 12px var(--mono);cursor:pointer;letter-spacing:.06em;}
+  @media (max-width:760px){
+    #roster{top:auto;bottom:66px;left:8px;right:8px;width:auto;max-height:32dvh;padding:10px;}
+    .roster-note{display:none;}
+    #status{display:none;}
+    #cmd{bottom:8px;left:8px;right:8px;transform:none;max-width:none;padding:6px;gap:4px;flex-wrap:nowrap;}
+    #cmd button{flex:1 1 0;padding:9px 2px;font-size:10px;} #cmd button kbd{display:none;}
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="3D view of the simulated fleet"></canvas>
+
+<header>
+  <a class="brand" href="/">
+    <span class="brand-mark">PX</span>
+    <h1>Fleet Controller <span class="dim">· swarm phase 0</span></h1>
+  </a>
+  <span class="sim-pill" title="Browser simulation with jMAVSim-style physics. Never flight evidence.">SIM · jMAVSim physics</span>
+  <nav class="site-nav" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/demo/?fly=1">✈ Fly</a>
+    <a href="/fleet/" aria-current="page">Fleet</a>
+    <a href="/demo/">Swarm Demo</a>
+    <a href="/search-demo/">Search Demo</a>
+    <a href="/search/">Search Results</a>
+    <a href="/slam/">SLAM</a>
+    <a href="/seeding-demo/">Seeding Demo</a>
+    <a href="/seeding/">Seeding</a>
+    <a href="/bench/">Bench</a>
+    <a class="ext" href="https://github.com/abelxmendoza/PX4-Autonomous-Missions" target="_blank" rel="noopener">Source</a>
+  </nav>
+</header>
+
+<aside id="roster" class="panel" aria-label="Fleet roster">
+  <div class="roster-head">
+    <span class="k">Fleet · click to select, shift-click to add</span>
+    <label class="k">Drones
+      <select id="fleetSize" aria-label="Number of drones">
+        <option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option>
+      </select>
+    </label>
+  </div>
+  <div class="world-row">
+    <label class="k">Map
+      <select id="worldKind" aria-label="Map">
+        <option value="course">Obstacle course</option><option value="maze">Maze</option><option value="forest">Forest</option>
+      </select>
+    </label>
+    <button type="button" id="newMap" title="Generate a new maze or forest">New map</button>
+    <label class="k fog-toggle"><input type="checkbox" id="fogOn" checked> Fog <kbd>F</kbd></label>
+  </div>
+  <div id="rows"></div>
+  <div class="k" style="margin-top:12px">Groups · click to recall, shift-click to save the selection</div>
+  <div class="groups" id="groups">
+    <button type="button" data-slot="0">A <kbd>7</kbd></button>
+    <button type="button" data-slot="1">B <kbd>8</kbd></button>
+    <button type="button" data-slot="2">C <kbd>9</kbd></button>
+  </div>
+  <p class="roster-note">The sticks fly the <b style="color:var(--amber)">focus</b> drone (amber edge). The other selected drones take the same take-off, hold and land commands. Right-click the ground to send them. The map starts unknown: each drone uncovers what its sensor can see, and routes are re-planned around every wall or tree it finds. Formations arrive in phase 1.</p>
+</aside>
+
+<aside id="status" class="panel" aria-label="Fleet status">
+  <div class="stat"><span>Selected</span><b id="stSel">D1</b></div>
+  <div class="stat"><span>Focus</span><b id="stFocus">D1</b></div>
+  <div class="stat"><span>Airborne</span><b id="stAir">0</b></div>
+  <div class="stat" id="stSepRow"><span>Closest pair</span><b id="stSep">all on pads</b></div>
+  <div class="stat"><span>Camera</span><b id="stCam">chase</b></div>
+  <div class="stat"><span>Map</span><b id="stWorld">Obstacle course</b></div>
+  <div class="stat"><span>Explored</span><b id="stExplored">0%</b></div>
+  <div class="keys">
+    <kbd>1</kbd>–<kbd>6</kbd> select · <kbd>Shift</kbd>+ add · <kbd>0</kbd> all · <kbd>Tab</kbd> focus<br>
+    <kbd>W</kbd><kbd>S</kbd><kbd>A</kbd><kbd>D</kbd> + arrows fly the focus drone<br>
+    <kbd>Space</kbd> hold to take off · <kbd>H</kbd> hold · <kbd>G</kbd> land<br>
+    Right-click ground: go · <kbd>Shift</kbd>: add waypoint · <kbd>M</kbd> map · <kbd>F</kbd> fog
+  </div>
+  <button type="button" class="guide-btn" id="guideBtn">Fleet controls guide <kbd>?</kbd></button>
+</aside>
+
+<div id="cmd" class="panel" role="toolbar" aria-label="Fleet commands">
+  <button type="button" data-cmd="takeoff">Take off<kbd>Space</kbd></button>
+  <button type="button" data-cmd="hold">Hold<kbd>H</kbd></button>
+  <button type="button" data-cmd="land">Land<kbd>G</kbd></button>
+  <button type="button" data-cmd="landAll">Land all<kbd>⇧G</kbd></button>
+  <button type="button" data-cmd="map">Map<kbd>M</kbd></button>
+  <button type="button" data-cmd="allHold" class="allhold">ALL HOLD<kbd>Esc</kbd></button>
+</div>
+
+<div id="alert" hidden role="status"></div>
+
+<div id="guide" hidden role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+  <div class="guide-card">
+    <div class="k">Swarm phase 0 · keyboard</div>
+    <h2 id="guideTitle">Fly a fleet</h2>
+    <table>
+      <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>Select one drone. <kbd>Shift</kbd> + number adds or removes it.</td></tr>
+      <tr><td><kbd>0</kbd></td><td>Select every drone.</td></tr>
+      <tr><td><kbd>Tab</kbd></td><td>Move the focus to the next selected drone. The sticks fly the focus drone and the camera follows it.</td></tr>
+      <tr><td><kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd></td><td>Recall group A, B or C. <kbd>Shift</kbd> + <kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd> saves the selection as that group.</td></tr>
+      <tr><td><kbd>Space</kbd> (hold 1 s)</td><td>Take off every selected drone, one second apart.</td></tr>
+      <tr><td><kbd>W</kbd><kbd>S</kbd> <kbd>A</kbd><kbd>D</kbd></td><td>Focus drone: climb, descend, turn.</td></tr>
+      <tr><td><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></td><td>Focus drone: forward, back, slide left and right.</td></tr>
+      <tr><td><kbd>H</kbd> / <kbd>G</kbd></td><td>Hold or land the selected drones.</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td><b>ALL HOLD:</b> every drone stops and hovers, queued take-offs are cancelled.</td></tr>
+      <tr><td><kbd>Shift</kbd> + <kbd>G</kbd></td><td>Land every drone.</td></tr>
+      <tr><td>Right-click the ground</td><td>Send the selected drones there. Each one plans a path around the obstacles and keeps its spacing. <kbd>Shift</kbd> + right-click adds a waypoint to the route instead.</td></tr>
+      <tr><td>Click a drone</td><td>Select it. <kbd>Shift</kbd> + click adds it.</td></tr>
+      <tr><td><kbd>M</kbd></td><td>Table-top map view of the whole course. Click the ground to send, drag to pan, scroll to zoom.</td></tr>
+      <tr><td><kbd>C</kbd></td><td>Camera: chase the focus drone, or overview of the fleet.</td></tr>
+      <tr><td>Fog of war <kbd>F</kbd></td><td>The map starts dark. Each drone uncovers the ground and the obstacles it can see; walls and trunks block its view. Send drones into the unknown: they plan around what has been found and re-plan when they find more. <kbd>F</kbd> lifts the fog.</td></tr>
+      <tr><td>Map</td><td>Obstacle course, maze or forest. <b>New map</b> makes a different maze or forest.</td></tr>
+      <tr><td><kbd>?</kbd></td><td>This guide.</td></tr>
+    </table>
+    <p class="note">Each drone is the same jMAVSim-style quadcopter as the Flight Deck, simulated in your browser. Drones closer than 2.5 m raise a separation alert. SIM, never flight evidence.</p>
+    <button type="button" class="go" id="guideGo">Got it</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="../lib.js"></script>
+<script src="../path-planner.js"></script>
+<script src="../flight-model.js"></script>
+<script src="../flight-input.js"></script>
+<script src="../fleet-worlds.js"></script>
+<script src="../fog.js"></script>
+<script src="../fleet.js"></script>
+<script>
+(() => {
+  // The world: the obstacle course from worlds/obstacle_world.sdf, or a
+  // generated maze or forest (fleet-worlds.js). ?world=maze&seed=7 picks one.
+  const params = new URLSearchParams(location.search);
+  let world = null, fog = null, fogOn = params.get('fog') !== '0';
+  const GUIDE_KEY = 'fleet.guideSeen';
+  const $ = id => document.getElementById(id);
+
+  // ---- scene ------------------------------------------------------------------
+  const canvas = $('scene');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1f3d3f);
+  scene.fog = new THREE.Fog(0x1f3d3f, 50, 150);
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 400);
+  camera.position.set(0, 14, 22);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.48;
+  controls.enablePan = false;            // right button sends drones instead
+  controls.screenSpacePanning = true;
+  scene.add(new THREE.HemisphereLight(0xdff7ef, 0x1a2624, 0.9));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+  sun.position.set(20, 40, 10);
+  scene.add(sun);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), new THREE.MeshStandardMaterial({ color: 0x1d3a38, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+  const grid = new THREE.GridHelper(200, 100, 0x2f5c55, 0x1c3836);
+  grid.position.y = 0.01;
+  scene.add(grid);
+  // ---- world meshes, fog overlay ----------------------------------------------
+  let worldGroup = null;
+  let obViews = [];             // per obstacle: the meshes shown once it is found
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b3f27, roughness: 0.9 });
+  const leafMats = [0x2f6b3a, 0x3a7d3f, 0x285c33].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true, transparent: true }));
+  const keepMat = new THREE.MeshBasicMaterial({ color: 0xff7a6b, transparent: true, opacity: 0.12, depthWrite: false });
+  const fogCanvas = document.createElement('canvas');
+  const fogTex = new THREE.CanvasTexture(fogCanvas);
+  fogTex.magFilter = THREE.LinearFilter;
+  fogTex.minFilter = THREE.LinearFilter;
+  const fogPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, depthWrite: false }));
+  fogPlane.rotation.x = -Math.PI / 2;
+  fogPlane.renderOrder = 2;
+  scene.add(fogPlane);
+
+  function obstacleMeshes(ob, i) {
+    const parts = [];
+    if (ob.kind === 'tree') {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(ob.sizeE * 0.42, ob.sizeE * 0.55, ob.h * 0.7, 7), trunkMat);
+      trunk.position.copy(toWorld(ob.north, ob.east, -ob.h * 0.35));
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(ob.canopy, ob.h * 0.6, 7), leafMats[i % leafMats.length]);
+      crown.position.copy(toWorld(ob.north, ob.east, -(ob.h * 0.7)));
+      parts.push(trunk, crown);
+    } else {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(ob.sizeE, ob.h, ob.sizeN),
+        new THREE.MeshStandardMaterial({ color: rgb01ToHex(ob.color), roughness: 0.8 }));
+      box.position.copy(toWorld(ob.north, ob.east, -ob.h / 2));
+      parts.push(box);
+    }
+    if (ob.kind !== 'log') {
+      const c = world.clearance;
+      const keep = new THREE.Mesh(new THREE.PlaneGeometry(ob.sizeE + 2 * c, ob.sizeN + 2 * c), keepMat);
+      keep.rotation.x = -Math.PI / 2;
+      keep.position.copy(toWorld(ob.north, ob.east, -0.03));
+      parts.push(keep);
+    }
+    return parts;
+  }
+
+  function buildWorld(kind, seed) {
+    world = makeWorld(kind, seed);
+    fog = createFog(world.fence);
+    if (worldGroup) scene.remove(worldGroup);
+    worldGroup = new THREE.Group();
+    const F = world.fence;
+    const pts = [[F.nMin, F.eMin], [F.nMin, F.eMax], [F.nMax, F.eMax], [F.nMax, F.eMin], [F.nMin, F.eMin]].map(([n, e]) => toWorld(n, e, -0.05));
+    worldGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffb547 })));
+    obViews = world.obstacles.map((ob, i) => {
+      const g = new THREE.Group();
+      for (const m of obstacleMeshes(ob, i)) g.add(m);
+      worldGroup.add(g);
+      return g;
+    });
+    scene.add(worldGroup);
+    fogCanvas.width = fog.cols; fogCanvas.height = fog.rows;
+    fogPlane.scale.set(F.eMax - F.eMin, F.nMax - F.nMin, 1);
+    fogPlane.position.copy(toWorld((F.nMin + F.nMax) / 2, (F.eMin + F.eMax) / 2, -0.06));
+    $('worldKind').value = world.kind;
+    $('newMap').disabled = world.kind === 'course';
+    $('stWorld').textContent = world.name + (world.kind === 'course' ? '' : ' #' + world.seed);
+    const q = new URLSearchParams(location.search);
+    q.set('world', world.kind);
+    if (world.kind === 'course') q.delete('seed'); else q.set('seed', String(world.seed));
+    history.replaceState(null, '', '?' + q.toString());
+    showFound();
+    drawFog();
+  }
+
+  function showFound() {
+    obViews.forEach((g, i) => { g.visible = !fogOn || fog.found.has(i); });
+    fogPlane.visible = fogOn;
+  }
+
+  // Dark where nothing has looked, dim where a drone has been, clear where one looks now.
+  function drawFog() {
+    if (!fogOn) return;
+    const g = fogCanvas.getContext('2d');
+    const img = g.createImageData(fog.cols, fog.rows);
+    for (let r = 0; r < fog.rows; r++) {
+      for (let c = 0; c < fog.cols; c++) {
+        const k = r * fog.cols + c;
+        const px = ((fog.rows - 1 - r) * fog.cols + c) * 4;      // north is up the texture
+        img.data[px] = 3; img.data[px + 1] = 6; img.data[px + 2] = 8;
+        img.data[px + 3] = fog.visible[k] ? 0 : fog.seen[k] ? 120 : 252;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    fogTex.needsUpdate = true;
+  }
+
+  // Each drone's sensor, a few times a second. New finds re-plan any
+  // route that now runs into them.
+  let lastSense = 0, lastReplanNote = 0;
+  function sense(now) {
+    if (now - lastSense < 150) return;
+    lastSense = now;
+    const found = [];
+    fleet.vehicles.forEach((v, i) => { found.push(...reveal(fog, v.state, world.sensorRange, world.obstacles, i === 0)); });
+    if (found.length) {
+      showFound();
+      if (fogOn) {
+        const r = replan(fleet, knownWorld(world, fog), found.map(i => world.obstacles[i]));
+        if (r.fleet !== fleet) apply(r.fleet);
+        if (r.unreachable.length) flash('No way through for ' + r.unreachable.join(', ') + ': holding', 'bad');
+        else if (r.replanned.length && now - lastReplanNote > 2500) {
+          lastReplanNote = now;
+          const what = world.kind === 'forest' ? 'trees' : world.kind === 'maze' ? 'a wall' : 'an obstacle';
+          flash(r.replanned.join(', ') + ' found ' + what + ' in the way · re-planning', 'ok');
+        }
+      }
+    }
+    drawFog();
+    $('stExplored').textContent = fogOn ? Math.round(exploredFraction(fog) * 100) + '%' : 'fog off';
+  }
+
+  function setFog(on) {
+    fogOn = on;
+    $('fogOn').checked = on;
+    showFound();
+    drawFog();
+    flash(on ? 'Fog of war on: only what the drones have seen is on the map' : 'Fog lifted: the whole map is shown and planned around', 'ok');
+  }
+
+  // The world the planner sees: what has been found, or everything with the fog off.
+  const planWorld = () => (fogOn ? knownWorld(world, fog) : world);
+
+  function labelSprite(text, color) {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 64;
+    const g = c.getContext('2d');
+    g.font = 'bold 40px monospace';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(5,10,11,.75)';
+    g.fillRect(14, 8, 100, 48);
+    g.fillStyle = color;
+    g.fillText(text, 64, 34);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+    s.scale.set(1.2, 0.6, 1);
+    return s;
+  }
+
+  function buildDrone(color) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.28), new THREE.MeshStandardMaterial({ color: 0x10201f, metalness: 0.7, roughness: 0.3 }));
+    g.add(body);
+    const armMat = new THREE.MeshStandardMaterial({ color: 0x31514c, metalness: 0.5 });
+    const rotorMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 });
+    for (const [dx, dz] of [[0.32, 0.32], [-0.32, 0.32], [0.32, -0.32], [-0.32, -0.32]]) {
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.45, 6), armMat);
+      arm.position.set(dx / 2, 0, dz / 2);
+      arm.lookAt(dx, 0, dz);
+      arm.rotation.z = Math.PI / 2;
+      g.add(arm);
+      const rotor = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.02, 6, 16), rotorMat);
+      rotor.rotation.x = Math.PI / 2;
+      rotor.position.set(dx, 0.03, dz);
+      g.add(rotor);
+    }
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.1), new THREE.MeshStandardMaterial({ color: 0x141414 }));
+    nose.position.set(0, -0.06, 0.17);
+    g.add(nose);
+    return g;
+  }
+
+  // ---- fleet --------------------------------------------------------------------
+  let fleet = null;
+  let views = [];     // per drone: {group, ring, label, pad, shadow}
+
+  function clearViews() {
+    for (const v of views) for (const o of [v.group, v.pad, v.shadow, v.route, v.goal]) scene.remove(o);
+    views = [];
+  }
+
+  function buildFleet(n) {
+    clearViews();
+    fleet = createFleet(n);
+    for (const v of fleet.vehicles) {
+      const color = new THREE.Color(v.color);
+      const group = buildDrone(color);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.035, 6, 32), new THREE.MeshBasicMaterial({ color: 0x69f7cd }));
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+      const label = labelSprite(v.id, v.color);
+      label.position.y = 0.85;
+      group.add(label);
+      const pad = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.1, 32), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.7 }));
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.copy(toWorld(v.pad.north, v.pad.east, -0.02));
+      const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.45, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }));
+      shadow.rotation.x = -Math.PI / 2;
+      const route = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color, dashSize: 0.8, gapSize: 0.5 }));
+      route.frustumCulled = false;
+      const goal = new THREE.Group();
+      const goalRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+      goalRing.rotation.x = -Math.PI / 2;
+      goal.add(goalRing);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2, 6), new THREE.MeshBasicMaterial({ color }));
+      pole.position.y = 1;
+      goal.add(pole);
+      goal.visible = false;
+      scene.add(group, pad, shadow, route, goal);
+      views.push({ id: v.id, group, ring, label, pad, shadow, route, goal });
+    }
+    held.clear();
+    sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
+    renderRoster();
+    snapCamera();
+  }
+
+  // ---- input ----------------------------------------------------------------------
+  const held = new Set();
+  const latched = new Set();   // keys held through ALL HOLD: ignored until released
+  let sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
+  let armStartedAt = 0;
+  let camMode = 'chase';
+
+  function focusVehicle() { return fleet.vehicles.find(v => v.id === fleet.focus); }
+
+  function apply(next) {
+    if (next === fleet) return;
+    const focusChanged = next.focus !== fleet.focus;
+    fleet = next;
+    if (focusChanged) { held.clear(); sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 }; }
+    renderRoster();
+  }
+
+  function run(action) {
+    const names = { takeoff: 'Take off', hold: 'Hold', land: 'Land', allHold: 'ALL HOLD', landAll: 'Land all' };
+    if (action === 'allHold' || action === 'landAll') {
+      // Drop the pilot's input too, or a held stick would pull the focus
+      // drone straight back out of HOLD and a held Space would re-launch.
+      for (const k of held) latched.add(k);
+      held.clear();
+      sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
+      armStartedAt = 0;
+    }
+    apply(command(fleet, action));
+    renderRoster();
+    flash(names[action] + (action === 'allHold' || action === 'landAll' ? ' · every drone' : ' · ' + fleet.selected.join(', ')), action === 'allHold' ? 'bad' : 'ok');
+  }
+
+  let alertUntil = 0;
+  function flash(text, kind) {
+    const a = $('alert');
+    a.textContent = text;
+    a.style.borderColor = kind === 'bad' ? 'var(--bad)' : 'var(--mint)';
+    a.style.background = kind === 'bad' ? 'rgba(255,122,107,.18)' : 'rgba(105,247,205,.12)';
+    a.style.color = kind === 'bad' ? '#ffd4cf' : 'var(--mint)';
+    a.hidden = false;
+    alertUntil = performance.now() + 1800;
+  }
+
+  const guide = $('guide');
+  function openGuide() { guide.hidden = false; $('guideGo').focus(); }
+  function closeGuide() { guide.hidden = true; try { localStorage.setItem(GUIDE_KEY, '1'); } catch (e) {} }
+  $('guideBtn').addEventListener('click', openGuide);
+  $('guideGo').addEventListener('click', closeGuide);
+  guide.addEventListener('click', e => { if (e.target === guide) closeGuide(); });
+
+  addEventListener('keydown', e => {
+    if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
+    if (!guide.hidden) {
+      if (['Escape', 'Enter', 'Slash', 'F1'].includes(e.code)) { e.preventDefault(); closeGuide(); }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const code = e.code;
+    if (STICK_KEYS[code] || code === 'Space') { e.preventDefault(); if (!latched.has(code)) held.add(code); return; }
+    if (e.repeat) return;
+    const digit = /^Digit(\d)$/.exec(code);
+    if (digit) {
+      e.preventDefault();
+      const d = Number(digit[1]);
+      if (d === 0) apply(selectAll(fleet));
+      else if (d <= fleet.vehicles.length && d <= 6) apply(selectDrone(fleet, 'D' + d, e.shiftKey));
+      else if (d >= 7) {
+        const slot = d - 7;
+        if (e.shiftKey) { apply(saveGroup(fleet, slot)); flash('Saved group ' + GROUP_NAMES[slot] + ': ' + fleet.selected.join(', '), 'ok'); renderRoster(); }
+        else apply(recallGroup(fleet, slot));
+      }
+      return;
+    }
+    switch (code) {
+      case 'Tab': e.preventDefault(); apply(cycleFocus(fleet, e.shiftKey ? -1 : 1)); break;
+      case 'KeyH': run('hold'); break;
+      case 'KeyG': run(e.shiftKey ? 'landAll' : 'land'); break;
+      case 'Escape': e.preventDefault(); run('allHold'); break;
+      case 'KeyC': camMode = camMode === 'chase' ? 'overview' : 'chase'; snapCamera(); break;
+      case 'KeyF': setFog(!fogOn); break;
+      case 'KeyM': camMode = camMode === 'map' ? 'chase' : 'map'; snapCamera(); break;
+      case 'Slash': case 'F1': e.preventDefault(); openGuide(); break;
+    }
+  });
+  addEventListener('keyup', e => { held.delete(e.code); latched.delete(e.code); });
+  addEventListener('blur', () => {
+    held.clear();
+    sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
+    const v = focusVehicle();
+    if (v && v.state.mode === 'POSCTL') apply(command(fleet, 'hold', [v.id]));
+  });
+
+  $('cmd').addEventListener('click', e => {
+    const b = e.target.closest('[data-cmd]');
+    if (!b) return;
+    b.blur();
+    if (b.dataset.cmd === 'map') { camMode = camMode === 'map' ? 'chase' : 'map'; snapCamera(); return; }
+    run(b.dataset.cmd);
+  });
+  $('groups').addEventListener('click', e => {
+    const b = e.target.closest('[data-slot]');
+    if (!b) return;
+    b.blur();
+    const slot = Number(b.dataset.slot);
+    if (e.shiftKey || !fleet.groups[slot].length) { apply(saveGroup(fleet, slot)); flash('Saved group ' + GROUP_NAMES[slot] + ': ' + fleet.selected.join(', '), 'ok'); renderRoster(); }
+    else apply(recallGroup(fleet, slot));
+  });
+  $('rows').addEventListener('click', e => {
+    const b = e.target.closest('[data-id]');
+    if (!b) return;
+    b.blur();
+    apply(selectDrone(fleet, b.dataset.id, e.shiftKey));
+  });
+  $('fleetSize').addEventListener('change', e => { buildFleet(Number(e.target.value)); e.target.blur(); });
+  const freshSeed = () => 1 + Math.floor(Math.random() * 9999);
+  $('worldKind').addEventListener('change', e => { buildWorld(e.target.value, freshSeed()); buildFleet(fleet.vehicles.length); e.target.blur(); });
+  $('newMap').addEventListener('click', e => { buildWorld(world.kind, freshSeed()); buildFleet(fleet.vehicles.length); e.currentTarget.blur(); });
+  $('fogOn').addEventListener('change', e => { setFog(e.target.checked); e.target.blur(); });
+
+  // ---- mouse: click a drone to select it, send drones with the ground ------------
+  const raycaster = new THREE.Raycaster();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  let downAt = null;
+  function ndc(e) {
+    const r = canvas.getBoundingClientRect();
+    return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  }
+  function droneUnder(e) {
+    raycaster.setFromCamera(ndc(e), camera);
+    const hits = raycaster.intersectObjects(views.map(v => v.group), true);
+    if (!hits.length) return null;
+    let o = hits[0].object;
+    while (o && !views.some(v => v.group === o)) o = o.parent;
+    const view = views.find(v => v.group === o);
+    return view ? view.id : null;
+  }
+  function groundUnder(e) {
+    raycaster.setFromCamera(ndc(e), camera);
+    const p = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(groundPlane, p)) return null;
+    return { north: -p.z, east: p.x };
+  }
+  function sendTo(point, append) {
+    if (!point) return;
+    const F = world.fence;
+    if (point.north < F.nMin || point.north > F.nMax || point.east < F.eMin || point.east > F.eMax) {
+      flash('That point is outside the geofence', 'bad');
+      return;
+    }
+    const next = goTo(fleet, point, fleet.selected, { world: planWorld(), append });
+    apply(next);
+    const sent = fleet.selected.filter(id => fleet.targets[id]);
+    if (next.unreachable && next.unreachable.length) flash('No path for ' + next.unreachable.join(', '), 'bad');
+    else flash((append ? 'Waypoint added · ' : 'Going · ') + sent.join(', ') + ` → N ${point.north.toFixed(0)} E ${point.east.toFixed(0)}`, 'ok');
+  }
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY, button: e.button }; });
+  canvas.addEventListener('pointerup', e => {
+    if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) { downAt = null; return; }
+    const button = downAt.button;
+    downAt = null;
+    const id = droneUnder(e);
+    if (button === 0 && id) { apply(selectDrone(fleet, id, e.shiftKey)); return; }
+    // Right-click anywhere, or a plain click on the ground in the map view.
+    if (button === 2 || (button === 0 && camMode === 'map')) sendTo(groundUnder(e), e.shiftKey);
+  });
+
+  // ---- panels -----------------------------------------------------------------------
+  function renderRoster() {
+    const rows = $('rows');
+    if (rows.children.length !== fleet.vehicles.length) {
+      rows.innerHTML = fleet.vehicles.map(v => `<button type="button" class="drone-row" data-id="${v.id}">
+        <i style="background:${v.color}"></i><b>${v.id}</b><span class="m"></span><span class="alt"></span><span class="grp"></span></button>`).join('');
+    }
+    fleet.vehicles.forEach((v, i) => {
+      const row = rows.children[i];
+      row.classList.toggle('sel', fleet.selected.includes(v.id));
+      row.classList.toggle('focus', fleet.focus === v.id);
+      row.querySelector('.grp').textContent = groupOf(fleet, v.id).join('');
+    });
+    [...$('groups').children].forEach((b, i) => {
+      b.classList.toggle('has', fleet.groups[i].length > 0);
+      b.title = fleet.groups[i].length ? 'Group ' + GROUP_NAMES[i] + ': ' + fleet.groups[i].join(', ') : 'Empty: click to save the selection';
+    });
+    $('stSel').textContent = fleet.selected.length === fleet.vehicles.length ? 'all ' + fleet.vehicles.length : fleet.selected.join(', ');
+    $('stFocus').textContent = fleet.focus;
+    $('stCam').textContent = camMode === 'map' ? 'map (top-down)' : camMode;
+  }
+
+  const modeNames = { DISARMED: 'DISARMED', TAKEOFF: 'TAKEOFF', POSCTL: 'POSITION', HOLD: 'HOLD', LAND: 'LAND' };
+  let lastPanel = 0;
+  function updatePanels(now, sep) {
+    if (now - lastPanel < 100) return;
+    lastPanel = now;
+    const rows = $('rows').children;
+    let air = 0;
+    fleet.vehicles.forEach((v, i) => {
+      const s = v.state;
+      if (!s.landed) air++;
+      const m = rows[i].querySelector('.m');
+      const queued = fleet.pending.some(p => p.id === v.id);
+      m.textContent = queued ? 'QUEUED' : modeNames[s.mode];
+      m.dataset.mode = s.mode;
+      rows[i].querySelector('.alt').textContent = s.alt.toFixed(1) + ' m';
+    });
+    $('stAir').textContent = air + ' of ' + fleet.vehicles.length;
+    const warn = sep.pair && sep.distance < FLEET_DEFAULTS.minSeparation;
+    $('stSep').textContent = sep.pair ? sep.pair.join('–') + ' ' + sep.distance.toFixed(1) + ' m' : 'all on pads';
+    $('stSepRow').classList.toggle('warn', Boolean(warn));
+    if (warn) flash(`SEPARATION ${sep.pair.join(' and ')} are ${sep.distance.toFixed(1)} m apart (floor ${FLEET_DEFAULTS.minSeparation} m)`, 'bad');
+    if (now > alertUntil) $('alert').hidden = true;
+  }
+
+  // ---- camera ------------------------------------------------------------------------
+  function snapCamera() {
+    if (!fleet) return;
+    $('stCam').textContent = camMode === 'map' ? 'map (top-down)' : camMode;
+    const map = camMode === 'map';
+    controls.enableRotate = !map;
+    controls.enablePan = map;
+    controls.mouseButtons.LEFT = map ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    document.body.classList.toggle('map-mode', map);
+    for (const m of leafMats) m.opacity = map ? 0.35 : 1;   // see the drones under the canopy
+    if (map) {
+      // Table-top view of the whole course, north up.
+      const F = world.fence;
+      const c = toWorld((F.nMin + F.nMax) / 2, (F.eMin + F.eMax) / 2, 0);
+      controls.target.copy(c);
+      const span = Math.max(F.nMax - F.nMin, (F.eMax - F.eMin) / camera.aspect);
+      camera.position.set(c.x, span * 1.1 + 10, c.z + 0.01);
+    } else if (camMode === 'overview') {
+      const c = centroid();
+      controls.target.copy(c);
+      const spread = Math.max(6, fleet.vehicles.length * FLEET_DEFAULTS.padSpacing);
+      camera.position.set(c.x, c.y + spread * 0.9, c.z + spread * 1.2);
+    } else {
+      updateChase(true);
+    }
+  }
+
+  function centroid() {
+    const c = new THREE.Vector3();
+    for (const v of fleet.vehicles) c.add(toWorld(v.state.north, v.state.east, -v.state.alt));
+    return c.multiplyScalar(1 / fleet.vehicles.length);
+  }
+
+  function updateChase(snap) {
+    const s = focusVehicle().state;
+    const back = 6, up = 2.6;
+    const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+    const want = toWorld(s.north - back * c, s.east - back * sn, -(s.alt + up));
+    if (snap) camera.position.copy(want); else camera.position.lerp(want, 0.08);
+    const look = toWorld(s.north + 3 * c, s.east + 3 * sn, -(s.alt + 0.4));
+    controls.target.lerp(look, snap ? 1 : 0.15);
+  }
+
+  // ---- loop ----------------------------------------------------------------------------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    // Hold Space to take the selection off.
+    if (held.has('Space') && guide.hidden) {
+      if (!armStartedAt) armStartedAt = now;
+      if ((now - armStartedAt) / 1000 >= ARM_HOLD_S) { armStartedAt = 0; held.delete('Space'); run('takeoff'); }
+    } else armStartedAt = 0;
+    const target = guide.hidden ? sticksFromKeys(held) : { throttle: 0, yaw: 0, forward: 0, right: 0 };
+    sticks = rampSticks(sticks, target, dt);
+    const r = stepFleet(fleet, sticks, dt, world);
+    fleet = r.fleet;
+    sense(now);
+    for (const ev of r.events) {
+      if (ev.type === 'landed') flash(ev.id + ' landed and disarmed', 'ok');
+      else if (ev.type === 'fence') flash(ev.id + ' stopped at the geofence', 'bad');
+      else if (ev.type === 'arrived') flash(ev.id + ' arrived and is holding', 'ok');
+      else if (ev.type === 'contact') flash(ev.id + ' touched ' + ev.name, 'bad');
+      else if (ev.type === 'goto-cancelled') flash(ev.id + ': you took the sticks, route cancelled', 'ok');
+    }
+    fleet.vehicles.forEach((v, i) => {
+      const s = v.state, view = views[i];
+      view.group.position.copy(toWorld(s.north, s.east, -s.alt));
+      view.group.rotation.set(-s.pitch, Math.PI - s.yaw, -s.roll, 'YXZ');
+      view.ring.visible = fleet.selected.includes(v.id);
+      view.group.scale.setScalar(camMode === 'map' ? 3 : 1);   // readable from the table-top height
+      view.ring.material.color.set(v.id === fleet.focus ? 0xffb547 : 0x69f7cd);
+      view.shadow.position.copy(toWorld(s.north, s.east, -0.03));
+      view.shadow.material.opacity = Math.max(0.08, 0.35 - s.alt * 0.02);
+      const route = fleet.targets[v.id];
+      view.route.visible = view.goal.visible = Boolean(route && route.length);
+      if (view.route.visible) {
+        const pts = [toWorld(s.north, s.east, -Math.max(0.1, s.alt))].concat(route.map(p => toWorld(p.north, p.east, -Math.max(0.1, s.alt))));
+        view.route.geometry.setFromPoints(pts);
+        view.route.computeLineDistances();
+        const end = route[route.length - 1];
+        view.goal.position.copy(toWorld(end.north, end.east, -0.04));
+      }
+    });
+    if (camMode === 'chase') updateChase(false);
+    else if (camMode === 'overview') controls.target.lerp(centroid(), 0.05);
+    controls.update();
+    renderer.render(scene, camera);
+    updatePanels(now, r.separation);
+    requestAnimationFrame(frame);
+  }
+
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  const size = Number(new URLSearchParams(location.search).get('n')) || 4;
+  $('fleetSize').value = String(clampCount(Math.max(2, size)));
+  buildWorld(params.get('world') || 'course', Number(params.get('seed')) || freshSeed());
+  $('fogOn').checked = fogOn;
+  buildFleet(Number($('fleetSize').value));
+  let seen = false;
+  try { seen = localStorage.getItem(GUIDE_KEY) === '1'; } catch (e) {}
+  if (!seen && !matchMedia('(max-width:760px)').matches) openGuide();
+  window.FleetPage = { get fleet() { return fleet; }, get camMode() { return camMode; }, get world() { return world; }, get fog() { return fog; },
+    screenOf: (n, e) => { const v = toWorld(n, e, 0).project(camera); return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; },
+    run, sendTo, select: (id, add) => apply(selectDrone(fleet, id, add)) };
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

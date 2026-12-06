@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PAGES = ['index.html', 'demo/index.html', 'writeup/index.html', 'search/index.html', 'search-demo/index.html', 'slam/index.html', 'seeding/index.html', 'bench/index.html', 'seeding-demo/index.html'];
+const PAGES = ['index.html', 'demo/index.html', 'writeup/index.html', 'search/index.html', 'search-demo/index.html', 'slam/index.html', 'seeding/index.html', 'bench/index.html', 'seeding-demo/index.html', 'fleet/index.html'];
 
 function localRefs(html) {
   const refs = [];
@@ -46,6 +46,14 @@ describe('site links', () => {
     }
   });
 
+  it('the fleet controller loads the shared flight model and links from the home page and the demo', () => {
+    const html = readFileSync(join(SITE, 'fleet/index.html'), 'utf8');
+    for (const src of ['../flight-model.js', '../flight-input.js', '../fleet.js']) expect(html).toContain(src);
+    for (const page of ['index.html', 'demo/index.html']) {
+      expect(localRefs(readFileSync(join(SITE, page), 'utf8')), page).toContain('/fleet/');
+    }
+  });
+
   it('the search demo replays the committed trace and draws real marker textures', () => {
     const html = readFileSync(join(SITE, 'search-demo/index.html'), 'utf8');
     expect(html).toContain('../data/search_trace.json');
@@ -65,6 +73,7 @@ describe('site links', () => {
       'seeding/index.html': 'href="/seeding/" aria-current="page"',
       'seeding-demo/index.html': 'href="/seeding-demo/" aria-current="page"',
       'bench/index.html': 'href="/bench/" aria-current="page"',
+      'fleet/index.html': 'href="/fleet/" aria-current="page"',
     };
     for (const page of PAGES) {
       const html = readFileSync(join(SITE, page), 'utf8');
