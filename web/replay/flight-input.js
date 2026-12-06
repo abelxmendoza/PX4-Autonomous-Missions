@@ -27,6 +27,8 @@ const ACTION_KEYS = {
   KeyR: 'reset',
   KeyV: 'fpv',
   KeyT: 'tabletop',
+  KeyF: 'fog',
+  KeyN: 'newworld',
   Slash: 'guide',
   F1: 'guide',
 };

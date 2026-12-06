@@ -116,6 +116,18 @@
     border-top:2px solid var(--amber);border-radius:2px;font:11px/1.45 var(--mono);color:var(--text);backdrop-filter:blur(14px);}
   .fly-panel[hidden]{display:none;}
   body.fly-mode #scene canvas{cursor:crosshair;}
+  .fly-panel > *{flex-shrink:0;}
+  .fly-world{display:grid;gap:6px;padding:8px;border:1px solid var(--line);}
+  .fly-world-pick{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;}
+  .fly-world-row{display:grid;grid-template-columns:1fr 1fr;gap:4px;}
+  .fly-world button{min-height:30px;padding:4px 6px;font-size:9px;}
+  .fly-world button.on{border-color:var(--mint);color:var(--mint);background:rgba(105,247,205,.08);}
+  .fly-world button:disabled{opacity:.4;cursor:default;}
+  .fly-world kbd{font:700 8px var(--mono);padding:0 3px;border:1px solid var(--line);border-radius:2px;margin-left:3px;}
+  .fly-explored{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;color:var(--muted);font:700 8px var(--mono);text-transform:uppercase;letter-spacing:.08em;}
+  .fly-explored i{display:block;height:6px;background:rgba(105,247,205,.08);}
+  .fly-explored b{display:block;height:100%;width:0;background:var(--mint);}
+  .fly-explored em{font-style:normal;color:var(--text);font-variant-numeric:tabular-nums;}
   .live-pill.sim{color:var(--amber);border-color:var(--amber);}
   .fly-badge{align-self:flex-start;padding:3px 8px;border:1px solid var(--amber);color:var(--amber);font:800 9px var(--mono);letter-spacing:.14em;text-transform:uppercase;}
   .fly-mode-row{display:flex;justify-content:space-between;align-items:baseline;}
@@ -710,6 +722,8 @@
 <script src="../gazebo-scene.js"></script>
 <script src="../swarm-replay.js"></script>
 <script src="../path-planner.js"></script>
+<script src="../worlds.js"></script>
+<script src="../explore.js"></script>
 <script src="../flight-model.js"></script>
 <script src="../flight-input.js"></script>
 <script src="../qgc-link.js"></script>
