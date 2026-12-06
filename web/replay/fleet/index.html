@@ -282,6 +282,7 @@
 
   // ---- input ----------------------------------------------------------------------
   const held = new Set();
+  const latched = new Set();   // keys held through ALL HOLD: ignored until released
   let sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
   let armStartedAt = 0;
   let camMode = 'chase';
@@ -298,6 +299,14 @@
 
   function run(action) {
     const names = { takeoff: 'Take off', hold: 'Hold', land: 'Land', allHold: 'ALL HOLD', landAll: 'Land all' };
+    if (action === 'allHold' || action === 'landAll') {
+      // Drop the pilot's input too, or a held stick would pull the focus
+      // drone straight back out of HOLD and a held Space would re-launch.
+      for (const k of held) latched.add(k);
+      held.clear();
+      sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
+      armStartedAt = 0;
+    }
     apply(command(fleet, action));
     renderRoster();
     flash(names[action] + (action === 'allHold' || action === 'landAll' ? ' · every drone' : ' · ' + fleet.selected.join(', ')), action === 'allHold' ? 'bad' : 'ok');
@@ -329,7 +338,7 @@
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = e.code;
-    if (STICK_KEYS[code] || code === 'Space') { e.preventDefault(); held.add(code); return; }
+    if (STICK_KEYS[code] || code === 'Space') { e.preventDefault(); if (!latched.has(code)) held.add(code); return; }
     if (e.repeat) return;
     const digit = /^Digit(\d)$/.exec(code);
     if (digit) {
@@ -353,7 +362,7 @@
       case 'Slash': case 'F1': e.preventDefault(); openGuide(); break;
     }
   });
-  addEventListener('keyup', e => { held.delete(e.code); });
+  addEventListener('keyup', e => { held.delete(e.code); latched.delete(e.code); });
   addEventListener('blur', () => {
     held.clear();
     sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
