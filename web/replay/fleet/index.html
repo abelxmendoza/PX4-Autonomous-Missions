@@ -28,7 +28,12 @@
     border-radius:4px;font:700 10px var(--mono);color:var(--text);text-align:center;background:rgba(255,255,255,.04);}
   #roster{top:112px;left:14px;width:300px;padding:12px;max-height:calc(100% - 200px);overflow:auto;}
   .roster-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;}
-  .roster-head select{background:var(--ink);color:var(--text);border:1px solid var(--line);font:12px var(--mono);padding:3px 4px;}
+  .world-row select,.roster-head select{background:var(--ink);color:var(--text);border:1px solid var(--line);font:12px var(--mono);padding:3px 4px;}
+  .world-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;}
+  .world-row button{background:transparent;border:1px solid var(--line);color:var(--text);font:11px var(--mono);padding:4px 8px;cursor:pointer;}
+  .world-row button:hover{border-color:var(--mint);}
+  .world-row button:disabled{opacity:.4;cursor:default;}
+  .fog-toggle{display:flex;align-items:center;gap:4px;cursor:pointer;}
   .drone-row{display:grid;grid-template-columns:14px 34px 1fr 54px 52px;gap:6px;align-items:center;width:100%;
     padding:7px 8px;margin-top:4px;background:transparent;border:1px solid var(--line);color:var(--text);cursor:pointer;
     font:12px var(--mono);text-align:left;}
@@ -108,6 +113,15 @@
       </select>
     </label>
   </div>
+  <div class="world-row">
+    <label class="k">Map
+      <select id="worldKind" aria-label="Map">
+        <option value="course">Obstacle course</option><option value="maze">Maze</option><option value="forest">Forest</option>
+      </select>
+    </label>
+    <button type="button" id="newMap" title="Generate a new maze or forest">New map</button>
+    <label class="k fog-toggle"><input type="checkbox" id="fogOn" checked> Fog <kbd>F</kbd></label>
+  </div>
   <div id="rows"></div>
   <div class="k" style="margin-top:12px">Groups · click to recall, shift-click to save the selection</div>
   <div class="groups" id="groups">
@@ -115,7 +129,7 @@
     <button type="button" data-slot="1">B <kbd>8</kbd></button>
     <button type="button" data-slot="2">C <kbd>9</kbd></button>
   </div>
-  <p class="roster-note">The sticks fly the <b style="color:var(--amber)">focus</b> drone (amber edge). The other selected drones take the same take-off, hold and land commands. Right-click the ground to send them; they plan around the obstacles. Formations arrive in phase 1.</p>
+  <p class="roster-note">The sticks fly the <b style="color:var(--amber)">focus</b> drone (amber edge). The other selected drones take the same take-off, hold and land commands. Right-click the ground to send them. The map starts unknown: each drone uncovers what its sensor can see, and routes are re-planned around every wall or tree it finds. Formations arrive in phase 1.</p>
 </aside>
 
 <aside id="status" class="panel" aria-label="Fleet status">
@@ -124,11 +138,13 @@
   <div class="stat"><span>Airborne</span><b id="stAir">0</b></div>
   <div class="stat" id="stSepRow"><span>Closest pair</span><b id="stSep">all on pads</b></div>
   <div class="stat"><span>Camera</span><b id="stCam">chase</b></div>
+  <div class="stat"><span>Map</span><b id="stWorld">Obstacle course</b></div>
+  <div class="stat"><span>Explored</span><b id="stExplored">0%</b></div>
   <div class="keys">
     <kbd>1</kbd>–<kbd>6</kbd> select · <kbd>Shift</kbd>+ add · <kbd>0</kbd> all · <kbd>Tab</kbd> focus<br>
     <kbd>W</kbd><kbd>S</kbd><kbd>A</kbd><kbd>D</kbd> + arrows fly the focus drone<br>
     <kbd>Space</kbd> hold to take off · <kbd>H</kbd> hold · <kbd>G</kbd> land<br>
-    Right-click ground: go · <kbd>Shift</kbd>: add waypoint · <kbd>M</kbd> map
+    Right-click ground: go · <kbd>Shift</kbd>: add waypoint · <kbd>M</kbd> map · <kbd>F</kbd> fog
   </div>
   <button type="button" class="guide-btn" id="guideBtn">Fleet controls guide <kbd>?</kbd></button>
 </aside>
@@ -163,6 +179,8 @@
       <tr><td>Click a drone</td><td>Select it. <kbd>Shift</kbd> + click adds it.</td></tr>
       <tr><td><kbd>M</kbd></td><td>Table-top map view of the whole course. Click the ground to send, drag to pan, scroll to zoom.</td></tr>
       <tr><td><kbd>C</kbd></td><td>Camera: chase the focus drone, or overview of the fleet.</td></tr>
+      <tr><td>Fog of war <kbd>F</kbd></td><td>The map starts dark. Each drone uncovers the ground and the obstacles it can see; walls and trunks block its view. Send drones into the unknown: they plan around what has been found and re-plan when they find more. <kbd>F</kbd> lifts the fog.</td></tr>
+      <tr><td>Map</td><td>Obstacle course, maze or forest. <b>New map</b> makes a different maze or forest.</td></tr>
       <tr><td><kbd>?</kbd></td><td>This guide.</td></tr>
     </table>
     <p class="note">Each drone is the same jMAVSim-style quadcopter as the Flight Deck, simulated in your browser. Drones closer than 2.5 m raise a separation alert. SIM, never flight evidence.</p>
@@ -176,12 +194,15 @@
 <script src="../path-planner.js"></script>
 <script src="../flight-model.js"></script>
 <script src="../flight-input.js"></script>
+<script src="../fleet-worlds.js"></script>
+<script src="../fog.js"></script>
 <script src="../fleet.js"></script>
 <script>
 (() => {
-  // The obstacle course from worlds/obstacle_world.sdf and the demo's fence.
-  const FENCE = { nMin: -5, nMax: 55, eMin: -23, eMax: 17, altMax: 12 };
-  const WORLD = { obstacles: COURSE_OBSTACLES, fence: FENCE };
+  // The world: the obstacle course from worlds/obstacle_world.sdf, or a
+  // generated maze or forest (worlds.js). ?world=maze&seed=7 picks one.
+  const params = new URLSearchParams(location.search);
+  let world = null, fog = null, fogOn = params.get('fog') !== '0';
   const GUIDE_KEY = 'fleet.guideSeen';
   const $ = id => document.getElementById(id);
 
@@ -204,30 +225,137 @@
   const sun = new THREE.DirectionalLight(0xffffff, 0.8);
   sun.position.set(20, 40, 10);
   scene.add(sun);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x0f2122, roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), new THREE.MeshStandardMaterial({ color: 0x1d3a38, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
-  const grid = new THREE.GridHelper(120, 60, 0x2f5c55, 0x1c3836);
+  const grid = new THREE.GridHelper(200, 100, 0x2f5c55, 0x1c3836);
   grid.position.y = 0.01;
   scene.add(grid);
-  // Geofence outline
-  {
-    const pts = [[FENCE.nMin, FENCE.eMin], [FENCE.nMin, FENCE.eMax], [FENCE.nMax, FENCE.eMax], [FENCE.nMax, FENCE.eMin], [FENCE.nMin, FENCE.eMin]]
-      .map(([n, e]) => toWorld(n, e, -0.05));
-    scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffb547 })));
+  // ---- world meshes, fog overlay ----------------------------------------------
+  let worldGroup = null;
+  let obViews = [];             // per obstacle: the meshes shown once it is found
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b3f27, roughness: 0.9 });
+  const leafMats = [0x2f6b3a, 0x3a7d3f, 0x285c33].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true, transparent: true }));
+  const keepMat = new THREE.MeshBasicMaterial({ color: 0xff7a6b, transparent: true, opacity: 0.12, depthWrite: false });
+  const fogCanvas = document.createElement('canvas');
+  const fogTex = new THREE.CanvasTexture(fogCanvas);
+  fogTex.magFilter = THREE.LinearFilter;
+  fogTex.minFilter = THREE.LinearFilter;
+  const fogPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, depthWrite: false }));
+  fogPlane.rotation.x = -Math.PI / 2;
+  fogPlane.renderOrder = 2;
+  scene.add(fogPlane);
+
+  function obstacleMeshes(ob, i) {
+    const parts = [];
+    if (ob.kind === 'tree') {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(ob.sizeE * 0.42, ob.sizeE * 0.55, ob.h * 0.7, 7), trunkMat);
+      trunk.position.copy(toWorld(ob.north, ob.east, -ob.h * 0.35));
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(ob.canopy, ob.h * 0.6, 7), leafMats[i % leafMats.length]);
+      crown.position.copy(toWorld(ob.north, ob.east, -(ob.h * 0.7)));
+      parts.push(trunk, crown);
+    } else {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(ob.sizeE, ob.h, ob.sizeN),
+        new THREE.MeshStandardMaterial({ color: rgb01ToHex(ob.color), roughness: 0.8 }));
+      box.position.copy(toWorld(ob.north, ob.east, -ob.h / 2));
+      parts.push(box);
+    }
+    if (ob.kind !== 'log') {
+      const c = world.clearance;
+      const keep = new THREE.Mesh(new THREE.PlaneGeometry(ob.sizeE + 2 * c, ob.sizeN + 2 * c), keepMat);
+      keep.rotation.x = -Math.PI / 2;
+      keep.position.copy(toWorld(ob.north, ob.east, -0.03));
+      parts.push(keep);
+    }
+    return parts;
   }
 
-  for (const ob of COURSE_OBSTACLES) {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(ob.sizeE, ob.h, ob.sizeN),
-      new THREE.MeshStandardMaterial({ color: rgb01ToHex(ob.color), roughness: 0.8 }));
-    box.position.copy(toWorld(ob.north, ob.east, -ob.h / 2));
-    scene.add(box);
-    const keep = new THREE.Mesh(new THREE.PlaneGeometry(ob.sizeE + 2 * FLEET_DEFAULTS.planClearance, ob.sizeN + 2 * FLEET_DEFAULTS.planClearance),
-      new THREE.MeshBasicMaterial({ color: 0xff7a6b, transparent: true, opacity: 0.12, depthWrite: false }));
-    keep.rotation.x = -Math.PI / 2;
-    keep.position.copy(toWorld(ob.north, ob.east, -0.03));
-    scene.add(keep);
+  function buildWorld(kind, seed) {
+    world = makeWorld(kind, seed);
+    fog = createFog(world.fence);
+    if (worldGroup) scene.remove(worldGroup);
+    worldGroup = new THREE.Group();
+    const F = world.fence;
+    const pts = [[F.nMin, F.eMin], [F.nMin, F.eMax], [F.nMax, F.eMax], [F.nMax, F.eMin], [F.nMin, F.eMin]].map(([n, e]) => toWorld(n, e, -0.05));
+    worldGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffb547 })));
+    obViews = world.obstacles.map((ob, i) => {
+      const g = new THREE.Group();
+      for (const m of obstacleMeshes(ob, i)) g.add(m);
+      worldGroup.add(g);
+      return g;
+    });
+    scene.add(worldGroup);
+    fogCanvas.width = fog.cols; fogCanvas.height = fog.rows;
+    fogPlane.scale.set(F.eMax - F.eMin, F.nMax - F.nMin, 1);
+    fogPlane.position.copy(toWorld((F.nMin + F.nMax) / 2, (F.eMin + F.eMax) / 2, -0.06));
+    $('worldKind').value = world.kind;
+    $('newMap').disabled = world.kind === 'course';
+    $('stWorld').textContent = world.name + (world.kind === 'course' ? '' : ' #' + world.seed);
+    const q = new URLSearchParams(location.search);
+    q.set('world', world.kind);
+    if (world.kind === 'course') q.delete('seed'); else q.set('seed', String(world.seed));
+    history.replaceState(null, '', '?' + q.toString());
+    showFound();
+    drawFog();
   }
+
+  function showFound() {
+    obViews.forEach((g, i) => { g.visible = !fogOn || fog.found.has(i); });
+    fogPlane.visible = fogOn;
+  }
+
+  // Dark where nothing has looked, dim where a drone has been, clear where one looks now.
+  function drawFog() {
+    if (!fogOn) return;
+    const g = fogCanvas.getContext('2d');
+    const img = g.createImageData(fog.cols, fog.rows);
+    for (let r = 0; r < fog.rows; r++) {
+      for (let c = 0; c < fog.cols; c++) {
+        const k = r * fog.cols + c;
+        const px = ((fog.rows - 1 - r) * fog.cols + c) * 4;      // north is up the texture
+        img.data[px] = 3; img.data[px + 1] = 6; img.data[px + 2] = 8;
+        img.data[px + 3] = fog.visible[k] ? 0 : fog.seen[k] ? 120 : 252;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    fogTex.needsUpdate = true;
+  }
+
+  // Each drone's sensor, a few times a second. New finds re-plan any
+  // route that now runs into them.
+  let lastSense = 0, lastReplanNote = 0;
+  function sense(now) {
+    if (now - lastSense < 150) return;
+    lastSense = now;
+    const found = [];
+    fleet.vehicles.forEach((v, i) => { found.push(...reveal(fog, v.state, world.sensorRange, world.obstacles, i === 0)); });
+    if (found.length) {
+      showFound();
+      if (fogOn) {
+        const r = replan(fleet, knownWorld(world, fog), found.map(i => world.obstacles[i]));
+        if (r.fleet !== fleet) apply(r.fleet);
+        if (r.unreachable.length) flash('No way through for ' + r.unreachable.join(', ') + ': holding', 'bad');
+        else if (r.replanned.length && now - lastReplanNote > 2500) {
+          lastReplanNote = now;
+          const what = world.kind === 'forest' ? 'trees' : world.kind === 'maze' ? 'a wall' : 'an obstacle';
+          flash(r.replanned.join(', ') + ' found ' + what + ' in the way · re-planning', 'ok');
+        }
+      }
+    }
+    drawFog();
+    $('stExplored').textContent = fogOn ? Math.round(exploredFraction(fog) * 100) + '%' : 'fog off';
+  }
+
+  function setFog(on) {
+    fogOn = on;
+    $('fogOn').checked = on;
+    showFound();
+    drawFog();
+    flash(on ? 'Fog of war on: only what the drones have seen is on the map' : 'Fog lifted: the whole map is shown and planned around', 'ok');
+  }
+
+  // The world the planner sees: what has been found, or everything with the fog off.
+  const planWorld = () => (fogOn ? knownWorld(world, fog) : world);
 
   function labelSprite(text, color) {
     const c = document.createElement('canvas');
@@ -391,6 +519,7 @@
       case 'KeyG': run(e.shiftKey ? 'landAll' : 'land'); break;
       case 'Escape': e.preventDefault(); run('allHold'); break;
       case 'KeyC': camMode = camMode === 'chase' ? 'overview' : 'chase'; snapCamera(); break;
+      case 'KeyF': setFog(!fogOn); break;
       case 'KeyM': camMode = camMode === 'map' ? 'chase' : 'map'; snapCamera(); break;
       case 'Slash': case 'F1': e.preventDefault(); openGuide(); break;
     }
@@ -425,6 +554,10 @@
     apply(selectDrone(fleet, b.dataset.id, e.shiftKey));
   });
   $('fleetSize').addEventListener('change', e => { buildFleet(Number(e.target.value)); e.target.blur(); });
+  const freshSeed = () => 1 + Math.floor(Math.random() * 9999);
+  $('worldKind').addEventListener('change', e => { buildWorld(e.target.value, freshSeed()); buildFleet(fleet.vehicles.length); e.target.blur(); });
+  $('newMap').addEventListener('click', e => { buildWorld(world.kind, freshSeed()); buildFleet(fleet.vehicles.length); e.currentTarget.blur(); });
+  $('fogOn').addEventListener('change', e => { setFog(e.target.checked); e.target.blur(); });
 
   // ---- mouse: click a drone to select it, send drones with the ground ------------
   const raycaster = new THREE.Raycaster();
@@ -451,11 +584,12 @@
   }
   function sendTo(point, append) {
     if (!point) return;
-    if (point.north < FENCE.nMin || point.north > FENCE.nMax || point.east < FENCE.eMin || point.east > FENCE.eMax) {
+    const F = world.fence;
+    if (point.north < F.nMin || point.north > F.nMax || point.east < F.eMin || point.east > F.eMax) {
       flash('That point is outside the geofence', 'bad');
       return;
     }
-    const next = goTo(fleet, point, fleet.selected, { world: WORLD, append });
+    const next = goTo(fleet, point, fleet.selected, { world: planWorld(), append });
     apply(next);
     const sent = fleet.selected.filter(id => fleet.targets[id]);
     if (next.unreachable && next.unreachable.length) flash('No path for ' + next.unreachable.join(', '), 'bad');
@@ -528,11 +662,14 @@
     controls.enablePan = map;
     controls.mouseButtons.LEFT = map ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
     document.body.classList.toggle('map-mode', map);
+    for (const m of leafMats) m.opacity = map ? 0.35 : 1;   // see the drones under the canopy
     if (map) {
       // Table-top view of the whole course, north up.
-      const c = toWorld((FENCE.nMin + FENCE.nMax) / 2, (FENCE.eMin + FENCE.eMax) / 2, 0);
+      const F = world.fence;
+      const c = toWorld((F.nMin + F.nMax) / 2, (F.eMin + F.eMax) / 2, 0);
       controls.target.copy(c);
-      camera.position.set(c.x, 78, c.z + 0.01);
+      const span = Math.max(F.nMax - F.nMin, (F.eMax - F.eMin) / camera.aspect);
+      camera.position.set(c.x, span * 1.1 + 10, c.z + 0.01);
     } else if (camMode === 'overview') {
       const c = centroid();
       controls.target.copy(c);
@@ -571,8 +708,9 @@
     } else armStartedAt = 0;
     const target = guide.hidden ? sticksFromKeys(held) : { throttle: 0, yaw: 0, forward: 0, right: 0 };
     sticks = rampSticks(sticks, target, dt);
-    const r = stepFleet(fleet, sticks, dt, WORLD);
+    const r = stepFleet(fleet, sticks, dt, world);
     fleet = r.fleet;
+    sense(now);
     for (const ev of r.events) {
       if (ev.type === 'landed') flash(ev.id + ' landed and disarmed', 'ok');
       else if (ev.type === 'fence') flash(ev.id + ' stopped at the geofence', 'bad');
@@ -615,11 +753,13 @@
 
   const size = Number(new URLSearchParams(location.search).get('n')) || 4;
   $('fleetSize').value = String(clampCount(Math.max(2, size)));
+  buildWorld(params.get('world') || 'course', Number(params.get('seed')) || freshSeed());
+  $('fogOn').checked = fogOn;
   buildFleet(Number($('fleetSize').value));
   let seen = false;
   try { seen = localStorage.getItem(GUIDE_KEY) === '1'; } catch (e) {}
   if (!seen && !matchMedia('(max-width:760px)').matches) openGuide();
-  window.FleetPage = { get fleet() { return fleet; }, get camMode() { return camMode; },
+  window.FleetPage = { get fleet() { return fleet; }, get camMode() { return camMode; }, get world() { return world; }, get fog() { return fog; },
     screenOf: (n, e) => { const v = toWorld(n, e, 0).project(camera); return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; },
     run, sendTo, select: (id, add) => apply(selectDrone(fleet, id, add)) };
   requestAnimationFrame(frame);

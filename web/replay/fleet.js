@@ -155,14 +155,74 @@ function goTo(fleet, point, list = fleet.selected, opts = {}) {
     const goal = { north: point.north + start.north - cn, east: point.east + start.east - ce };
     let leg = [goal];
     if (opts.world && plan) {
-      const r = plan(start, goal, { obstacles: opts.world.obstacles, fence: opts.world.fence, alt: Math.max(v.state.alt, limits.takeoffAltitude), clearance: FLEET_DEFAULTS.planClearance });
+      const r = plan(start, goal, planOpts(opts.world, v.state, limits));
       leg = r && r.points;
     }
+    if (leg) leg = markGoal(leg);
     if (!leg) { unreachable.push(v.id); continue; }
     targets[v.id] = (opts.append && fleet.targets[v.id] ? fleet.targets[v.id] : []).concat(leg);
   }
   const grounded = vs.filter(v => v.state.mode === 'DISARMED' && targets[v.id]).map(v => v.id);
   return command({ ...fleet, targets, unreachable }, 'takeoff', grounded);
+}
+
+function planOpts(world, state, limits) {
+  return {
+    obstacles: world.obstacles, fence: world.fence,
+    alt: Math.max(state.alt, limits.takeoffAltitude),
+    clearance: world.clearance != null ? world.clearance : FLEET_DEFAULTS.planClearance,
+  };
+}
+
+// The last point of a planned leg is where the user clicked: re-planning
+// keeps those and replaces the turns in between.
+function markGoal(leg) {
+  return leg.map((p, i) => (i === leg.length - 1 ? { ...p, goal: true } : p));
+}
+
+// Does the rest of a route (from `from` through `route`) pass within
+// `clearance` of any of `boxes` that are too tall to fly over at `alt`?
+function routeBlocked(from, route, boxes, clearance, alt) {
+  const hits = globalThis.segmentHitsBox || (typeof module !== 'undefined' && module.exports ? require('./fog.js').segmentHitsBox : null);
+  let a = from;
+  for (const b of route) {
+    for (const ob of boxes) {
+      if (ob.h + ((ob.roof && ob.roof.h) || 0) + 1.0 <= alt) continue;
+      if (hits(a.north, a.east, b.north, b.east, ob, Math.max(0, clearance - 0.05))) return true;
+    }
+    a = b;
+  }
+  return false;
+}
+
+// Re-plan the drones whose routes run into obstacles just found (`found`),
+// around everything known in `world`, through the same clicked goals.
+// Drones with no way left are stopped and listed in `unreachable`.
+function replan(fleet, world, found, opts = {}) {
+  const plan = pp('planPath');
+  const limits = opts.limits || (FM ? FM.FLIGHT_LIMITS : FLIGHT_LIMITS);
+  const targets = { ...fleet.targets };
+  const replanned = [], unreachable = [];
+  for (const v of fleet.vehicles) {
+    const route = targets[v.id];
+    if (!route || !route.length || !plan) continue;
+    const o = planOpts(world, v.state, limits);
+    const pos = { north: v.state.north, east: v.state.east };
+    if (!routeBlocked(pos, route, found, o.clearance, o.alt)) continue;
+    let goals = route.filter(p => p.goal);
+    if (!goals.length) goals = [route[route.length - 1]];
+    let from = pos, out = [];
+    for (const g of goals) {
+      const r = plan(from, g, o);
+      if (!r) break;
+      out = out.concat(markGoal(r.points));
+      from = r.goal;
+    }
+    if (out.length) { targets[v.id] = out; replanned.push(v.id); }
+    else { delete targets[v.id]; unreachable.push(v.id); }
+  }
+  if (!replanned.length && !unreachable.length) return { fleet, replanned, unreachable };
+  return { fleet: { ...fleet, targets }, replanned, unreachable };
 }
 
 // Stick positions that fly a drone toward a waypoint at cruise speed.
@@ -287,6 +347,6 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     FLEET_DEFAULTS, FLEET_COLORS, GROUP_NAMES,
     clampCount, padLayout, createFleet, selectDrone, selectAll, cycleFocus,
-    saveGroup, recallGroup, groupOf, command, goTo, sticksToward, separation, stepFleet,
+    saveGroup, recallGroup, groupOf, command, goTo, replan, routeBlocked, sticksToward, separation, stepFleet,
   };
 }

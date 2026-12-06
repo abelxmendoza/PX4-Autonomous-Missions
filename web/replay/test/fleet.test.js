@@ -196,7 +196,7 @@ describe('click to go', () => {
     let r = run(f, 6);
     f = goTo(r.fleet, { north: 20, east: 5 });
     expect(Object.keys(f.targets)).toEqual(['D1', 'D2', 'D3']);
-    expect(f.targets.D1).toEqual([{ north: 20, east: 1 }]);
+    expect(f.targets.D1).toEqual([{ north: 20, east: 1, goal: true }]);
     r = run(f, 12);
     const want = { D1: 1, D2: 5, D3: 9 };
     for (const v of r.fleet.vehicles) {
@@ -274,9 +274,69 @@ describe('routes around obstacles', () => {
     let f = command(createFleet(1), 'takeoff');
     f = goTo(f, { north: 5, east: 10 }, ['D1'], { world: WORLD });
     f = goTo(f, { north: 30, east: 10 }, ['D1'], { world: WORLD, append: true });
-    expect(f.targets.D1.at(0)).toEqual({ north: 5, east: 10 });
-    expect(f.targets.D1.at(-1)).toEqual({ north: 30, east: 10 });
+    expect(f.targets.D1.at(0)).toEqual({ north: 5, east: 10, goal: true });
+    expect(f.targets.D1.at(-1)).toEqual({ north: 30, east: 10, goal: true });
     const r = run(f, 20);
     expect(Math.hypot(st(r.fleet, 'D1').north - 30, st(r.fleet, 'D1').east - 10)).toBeLessThan(0.8);
+  });
+});
+
+describe('exploring unknown maps', () => {
+  it('flies into the unknown, finds the walls of a maze and re-plans until it reaches the far side', async () => {
+    const { goTo, replan } = await import('../fleet.js');
+    const { mazeWorld } = await import('../fleet-worlds.js');
+    const { createFog, reveal, knownWorld } = await import('../fog.js');
+    const world = mazeWorld(7);
+    const fog = createFog(world.fence);
+    let f = command(createFleet(1), 'takeoff');
+    f = run(f, 4).fleet;
+    // Goal: the maze exit, planned only around what has been seen.
+    f = goTo(f, { north: world.exit.north + 3, east: world.exit.east }, ['D1'], { world: knownWorld(world, fog) });
+    expect(f.targets.D1).toHaveLength(1);           // nothing known yet: a straight line
+    let replans = 0, contacts = 0;
+    for (let t = 0; t < 150 && f.targets.D1; t += 0.1) {
+      const s = st(f, 'D1');
+      const found = reveal(fog, s, world.sensorRange, world.obstacles, true);
+      if (found.length) {
+        const r = replan(f, knownWorld(world, fog), found.map(i => world.obstacles[i]));
+        if (r.replanned.length) replans++;
+        expect(r.unreachable).toEqual([]);
+        f = r.fleet;
+      }
+      for (let k = 0; k < 12; k++) {
+        const r = stepFleet(f, CENTRE, DT, world);
+        contacts += r.events.filter(e => e.type === 'contact').length;
+        f = r.fleet;
+      }
+    }
+    expect(f.targets.D1).toBeUndefined();            // arrived
+    expect(Math.hypot(st(f, 'D1').north - world.exit.north - 3, st(f, 'D1').east - world.exit.east)).toBeLessThan(1);
+    expect(replans).toBeGreaterThan(2);
+    expect(contacts).toBe(0);
+    expect(fog.found.size).toBeLessThan(world.obstacles.length);  // it did not have to see everything
+  });
+
+  it('crosses the forest to the far edge without touching a trunk', async () => {
+    const { goTo, replan } = await import('../fleet.js');
+    const { forestWorld } = await import('../fleet-worlds.js');
+    const { createFog, reveal, knownWorld } = await import('../fog.js');
+    const world = forestWorld(3);
+    const fog = createFog(world.fence);
+    let f = command(createFleet(1), 'takeoff');
+    f = run(f, 4).fleet;
+    f = goTo(f, { north: 72, east: 5 }, ['D1'], { world: knownWorld(world, fog) });
+    let contacts = 0;
+    for (let t = 0; t < 120 && f.targets.D1; t += 0.1) {
+      const found = reveal(fog, st(f, 'D1'), world.sensorRange, world.obstacles, true);
+      if (found.length) f = replan(f, knownWorld(world, fog), found.map(i => world.obstacles[i])).fleet;
+      for (let k = 0; k < 12; k++) {
+        const r = stepFleet(f, CENTRE, DT, world);
+        contacts += r.events.filter(e => e.type === 'contact').length;
+        f = r.fleet;
+      }
+    }
+    expect(f.targets.D1).toBeUndefined();
+    expect(Math.hypot(st(f, 'D1').north - 72, st(f, 'D1').east - 5)).toBeLessThan(1);
+    expect(contacts).toBe(0);
   });
 });
