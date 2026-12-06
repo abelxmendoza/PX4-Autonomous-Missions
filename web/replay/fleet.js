@@ -14,13 +14,19 @@ const FLEET_DEFAULTS = {
   minSeparation: 2.5,     // m, the hard floor used by swarm_logic.py
   takeoffStagger: 1.0,    // s between drones taking off together
   groupSlots: 3,          // groups A, B, C
+  cruiseSpeed: 5,         // m/s for click-to-go
+  arriveRadius: 0.5,      // m: close enough to stop and hold
+  waypointRadius: 1.0,    // m: close enough to turn for the next waypoint
+  approachGain: 0.8,      // 1/s: slows down over the last few metres
 };
 
 const FLEET_COLORS = ['#69f7cd', '#ffb547', '#ff5da2', '#7aa7ff', '#c38bff', '#f4f06b'];
 const GROUP_NAMES = ['A', 'B', 'C'];
 
 const FM = (typeof module !== 'undefined' && module.exports) ? require('./flight-model.js') : null;
+const PP = (typeof module !== 'undefined' && module.exports) ? require('./path-planner.js') : null;
 const fm = name => (FM ? FM[name] : globalThis[name]);
+const pp = name => (PP ? PP[name] : globalThis[name]);
 
 function clampCount(n) {
   const v = Math.round(Number(n) || 0);
@@ -50,6 +56,7 @@ function createFleet(n, opts = {}) {
     focus: vehicles[0].id,
     groups: GROUP_NAMES.map(() => []),
     pending: [],            // staggered take-offs: {id, at}
+    targets: {},            // routes: id -> [{north, east}, ...], next waypoint first
     time: 0,
   };
 }
@@ -117,9 +124,61 @@ function mapVehicles(fleet, targets, fn) {
   return { ...fleet, vehicles: fleet.vehicles.map(v => (want.has(v.id) ? { ...v, state: fn(v.state, v) } : v)) };
 }
 
+function withoutTargets(fleet, list) {
+  const out = { ...fleet.targets };
+  for (const id of list) delete out[id];
+  return { ...fleet, targets: out };
+}
+
+// Send drones to a point on the map. Several drones keep their spacing:
+// each goes to the point plus its offset from the group's centre. With a
+// world ({obstacles, fence}) each leg is planned around the obstacles.
+// append = true adds the point to the end of the current route instead of
+// replacing it. Drones still on the ground take off first. Drones with no
+// possible path are left alone and listed in fleet.unreachable.
+function goTo(fleet, point, list = fleet.selected, opts = {}) {
+  const vs = list.map(id => byId(fleet, id)).filter(Boolean);
+  if (!vs.length || !point || !Number.isFinite(point.north) || !Number.isFinite(point.east)) return fleet;
+  const from = v => {
+    const route = opts.append && fleet.targets[v.id];
+    return route && route.length ? route[route.length - 1] : { north: v.state.north, east: v.state.east };
+  };
+  const cn = vs.reduce((a, v) => a + from(v).north, 0) / vs.length;
+  const ce = vs.reduce((a, v) => a + from(v).east, 0) / vs.length;
+  const targets = { ...fleet.targets };
+  const unreachable = [];
+  const plan = pp('planPath');
+  for (const v of vs) {
+    const start = from(v);
+    const goal = { north: point.north + start.north - cn, east: point.east + start.east - ce };
+    const leg = opts.world && plan ? plan(start, goal, opts.world) : [goal];
+    if (!leg) { unreachable.push(v.id); continue; }
+    targets[v.id] = (opts.append && fleet.targets[v.id] ? fleet.targets[v.id] : []).concat(leg);
+  }
+  const grounded = vs.filter(v => v.state.mode === 'DISARMED' && targets[v.id]).map(v => v.id);
+  return command({ ...fleet, targets, unreachable }, 'takeoff', grounded);
+}
+
+// Stick positions that fly a drone toward a waypoint at cruise speed.
+// The last waypoint is approached slowly and returns null on arrival;
+// a waypoint with more to come is only eased into, for the corner.
+function sticksToward(state, goal, limits, last = true) {
+  const dn = goal.north - state.north, de = goal.east - state.east;
+  const dist = Math.hypot(dn, de);
+  if (last && dist < FLEET_DEFAULTS.arriveRadius && Math.hypot(state.vn, state.ve) < 0.4) return null;
+  const speed = last ? Math.min(FLEET_DEFAULTS.cruiseSpeed, FLEET_DEFAULTS.approachGain * dist)
+    : Math.min(FLEET_DEFAULTS.cruiseSpeed, 1.2 * dist + 1.5);
+  const vn = dist > 1e-6 ? dn / dist * speed : 0, ve = dist > 1e-6 ? de / dist * speed : 0;
+  const c = Math.cos(state.yaw), s = Math.sin(state.yaw);
+  const vmax = limits.maxHorizontal;
+  return { throttle: 0, yaw: 0, forward: (vn * c + ve * s) / vmax, right: (-vn * s + ve * c) / vmax };
+}
+
 // Fleet commands. Targets default to the selection. Returns the new fleet.
 function command(fleet, action, targets = fleet.selected) {
   const requestMode = fm('requestMode');
+  if (action === 'hold' || action === 'land') fleet = withoutTargets(fleet, targets);
+  if (action === 'allHold' || action === 'landAll') fleet = { ...fleet, targets: {} };
   switch (action) {
     case 'takeoff': {
       // Staggered so the drones leave their pads one after another.
@@ -171,21 +230,46 @@ function stepFleet(fleet, sticks, dt, world = {}, opts = {}) {
   const applyStickOverride = fm('applyStickOverride');
   const time = fleet.time + dt;
   const events = [];
+  const sticksActive = fm('sticksActive');
+  const limits = opts.limits || (FM ? FM.FLIGHT_LIMITS : FLIGHT_LIMITS);
   const due = new Set(fleet.pending.filter(p => p.at <= time).map(p => p.id));
   const pending = fleet.pending.filter(p => p.at > time);
+  const targets = { ...fleet.targets };
   const vehicles = fleet.vehicles.map(v => {
     let state = v.state;
     if (due.has(v.id)) {
       state = requestMode(state, 'TAKEOFF');
       if (state.mode === 'TAKEOFF') events.push({ type: 'takeoff', id: v.id });
     }
-    const own = v.id === fleet.focus ? (sticks || CENTRE) : CENTRE;
+    const pilot = v.id === fleet.focus ? (sticks || CENTRE) : CENTRE;
+    let own = pilot;
+    if (targets[v.id] && v.id === fleet.focus && sticksActive(pilot)) {
+      delete targets[v.id];                       // the pilot took over
+      events.push({ type: 'goto-cancelled', id: v.id });
+    }
+    if (targets[v.id] && (state.mode === 'POSCTL' || state.mode === 'HOLD')) {
+      let route = targets[v.id];
+      // Pass through waypoints that still have more route after them.
+      while (route.length > 1 && Math.hypot(route[0].north - state.north, route[0].east - state.east) < FLEET_DEFAULTS.waypointRadius) {
+        route = route.slice(1);
+        events.push({ type: 'waypoint', id: v.id });
+      }
+      targets[v.id] = route;
+      const auto = sticksToward(state, route[0], limits, route.length === 1);
+      if (auto) {
+        if (state.mode === 'HOLD') state = requestMode(state, 'POSCTL');
+        own = auto;
+      } else {
+        delete targets[v.id];
+        events.push({ type: 'arrived', id: v.id });
+      }
+    }
     if (v.id === fleet.focus) state = applyStickOverride(state, own);
     const r = stepFlight(state, own, dt, world, opts);
     for (const ev of r.events) events.push({ ...ev, id: v.id });
     return { ...v, state: r.state };
   });
-  const next = { ...fleet, vehicles, pending, time };
+  const next = { ...fleet, vehicles, pending, targets, time };
   const sep = separation(next);
   if (sep.pair && sep.distance < FLEET_DEFAULTS.minSeparation) {
     events.push({ type: 'separation', pair: sep.pair, distance: sep.distance });
@@ -197,6 +281,6 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     FLEET_DEFAULTS, FLEET_COLORS, GROUP_NAMES,
     clampCount, padLayout, createFleet, selectDrone, selectAll, cycleFocus,
-    saveGroup, recallGroup, groupOf, command, separation, stepFleet,
+    saveGroup, recallGroup, groupOf, command, goTo, sticksToward, separation, stepFleet,
   };
 }
