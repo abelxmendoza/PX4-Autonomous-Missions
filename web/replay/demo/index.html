@@ -709,6 +709,7 @@
 <script src="../gazebo-world.js"></script>
 <script src="../gazebo-scene.js"></script>
 <script src="../swarm-replay.js"></script>
+<script src="../path-planner.js"></script>
 <script src="../flight-model.js"></script>
 <script src="../flight-input.js"></script>
 <script src="../qgc-link.js"></script>
@@ -822,7 +823,7 @@ function activeCamera() {
 }
 function activeControls() {
   if (viewMode === VIEW_MAP) return orthoControls;
-  if (viewMode === VIEW_ORBIT) return controls;
+  if (viewMode === VIEW_ORBIT || viewMode === 'table') return controls;
   return null;
 }
 
@@ -2033,7 +2034,7 @@ function applyViewMode() {
   drone.visible = viewMode !== VIEW_CAM;
   lidarGroup.visible = !swarmReplay && viewMode !== VIEW_CAM && lidarOn;
   if (swarmReplay) swarmReplay.update(frameIndex, viewMode === VIEW_CAM);
-  controls.enabled = viewMode === VIEW_ORBIT;
+  controls.enabled = viewMode === VIEW_ORBIT || viewMode === 'table';
   orthoControls.enabled = viewMode === VIEW_MAP;
   if (overlay) overlay.hidden = viewMode !== VIEW_CAM;
   btn.textContent = viewMode === VIEW_CHASE

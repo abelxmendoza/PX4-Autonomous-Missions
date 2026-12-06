@@ -32,6 +32,9 @@
 
 const GRAVITY = 9.81;
 
+// path-planner.js: a global in the page, required under Node (tests).
+const Planner = typeof planPath === 'function' ? { planPath } : require('./path-planner.js');
+
 // The jMAVSim default quadcopter (Simulator.java): 0.8 kg, X frame with a
 // 0.33 m motor-to-motor diagonal, 4 N per rotor, 0.05 N m rotor torque,
 // 5 ms rotor time constant, inertia diag(0.005, 0.005, 0.009) kg m^2,
@@ -346,15 +349,24 @@ function updateSetpoints(s, ctl, sticks, dt, limits, scale) {
     // Go-to (PX4's reposition): climb first if the path needs it, then fly a
     // straight line at cruise speed, slowing so the drone can stop on the
     // point, and turn to face the direction of travel.
+    // A planned path is followed point by point; the drone slows for each
+    // turn and stops only on the last point.
     const g = s.goto;
     ctl.lockXY = null;
     ctl.lockZ = -g.alt;
-    const dn = g.north - pos[0], de = g.east - pos[1];
+    const path = g.path && g.path.length ? g.path : [{ north: g.north, east: g.east }];
+    const leg = Math.min(g.leg || 0, path.length - 1);
+    const p = path[leg];
+    const last = leg === path.length - 1;
+    const dn = p.north - pos[0], de = p.east - pos[1];
     const d = Math.hypot(dn, de);
     const climbing = g.climbFirst && s.alt < g.alt - 0.4;
     const vcruise = Math.min(limits.gotoSpeed * scale, vmaxH);
-    const brake = Math.sqrt(2 * 0.5 * limits.maxHorizontalAccel * d);
-    const v = climbing || d < 1e-6 ? 0 : Math.min(vcruise, brake, GAINS.posXY * d + 0.2);
+    const aBrake = 0.5 * limits.maxHorizontalAccel;
+    const vTurn = Math.min(2.5, vcruise);
+    const v = climbing || d < 1e-6 ? 0
+      : last ? Math.min(vcruise, Math.sqrt(2 * aBrake * d), GAINS.posXY * d + 0.2)
+        : Math.min(vcruise, Math.sqrt(2 * aBrake * d + vTurn * vTurn));
     const tn = d < 1e-6 ? 0 : v * dn / d, te = d < 1e-6 ? 0 : v * de / d;
     ctl.vsp[0] = slew(ctl.vsp[0], tn, aH);
     ctl.vsp[1] = slew(ctl.vsp[1], te, aH);
@@ -657,9 +669,19 @@ function stepFlight(state, sticks, dt, world = {}, opts = {}) {
     next.roll = next.pitch = 0;
     events.push({ type: 'landed' });
   }
+  if (next.mode === 'GOTO' && next.goto && next.goto.path && (next.goto.leg || 0) < next.goto.path.length - 1) {
+    const g = next.goto;
+    const p = g.path[g.leg || 0];
+    const reach = Math.max(1.0, 0.35 * Math.hypot(next.vn, next.ve));
+    if (Math.hypot(p.north - next.north, p.east - next.east) < reach) {
+      next.goto = { ...g, leg: (g.leg || 0) + 1 };
+      if (p.wp != null) events.push({ type: 'waypoint', index: p.wp });
+    }
+  }
   if (state.mode === 'GOTO' && next.goto) {
     const g = next.goto;
-    if (Math.hypot(g.north - next.north, g.east - next.east) < limits.arriveRadius
+    const onLastLeg = !g.path || (g.leg || 0) >= g.path.length - 1;
+    if (onLastLeg && Math.hypot(g.north - next.north, g.east - next.east) < limits.arriveRadius
         && Math.hypot(next.vn, next.ve) < 0.4) {
       next.mode = 'HOLD';
       next.ctl.lockXY = [g.north, g.east];
@@ -698,38 +720,73 @@ function requestMode(state, mode) {
   return { ...state, mode };
 }
 
-// Plan a go-to: the clicked ground point, kept inside the fence, at the
-// current altitude, or higher when a building stands on the straight path
-// (or under the point itself). Returns {north, east, alt, climbFirst, over}.
-function planGoto(state, north, east, world = {}, limits = FLIGHT_LIMITS) {
+// Plan a go-to or a route. `waypoints` are ground points ({north, east}),
+// flown in order; each is kept inside the fence. The drone keeps its
+// altitude (at least the take-off altitude) and the planner (path-planner.js)
+// steers around anything too tall to clear. If there is no way around, it
+// climbs over the obstacles on the straight line instead. Returns the go-to
+// {north, east, alt, path, waypoints, leg, climbFirst, over, detour}, where
+// path holds every point to fly through (each waypoint marked with wp).
+function planRoute(state, waypoints, world = {}, limits = FLIGHT_LIMITS) {
   const fence = world.fence;
   const m = 0.5;
-  if (fence) {
-    north = clamp(north, fence.nMin + m, fence.nMax - m);
-    east = clamp(east, fence.eMin + m, fence.eMax - m);
-  }
-  const startAlt = Math.max(state.alt, limits.takeoffAltitude);
-  let alt = startAlt;
-  let over = null;
-  const len = Math.hypot(north - state.north, east - state.east);
-  const steps = Math.max(1, Math.ceil(len / 0.25));
-  const pad = limits.bodyRadius + 0.5;
-  for (const ob of world.obstacles || []) {
-    const top = ob.h + ((ob.roof && ob.roof.h) || 0);
-    if (top + limits.gotoClearance <= alt) continue;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const n = state.north + (north - state.north) * t;
-      const e = state.east + (east - state.east) * t;
-      if (Math.abs(n - ob.north) < ob.sizeN / 2 + pad && Math.abs(e - ob.east) < ob.sizeE / 2 + pad) {
-        alt = top + limits.gotoClearance;
-        over = ob.name;
-        break;
-      }
+  const wps = waypoints.map(w => fence
+    ? { north: clamp(w.north, fence.nMin + m, fence.nMax - m), east: clamp(w.east, fence.eMin + m, fence.eMax - m) }
+    : { north: w.north, east: w.east });
+  let alt = Math.max(state.alt, limits.takeoffAltitude);
+  const clearance = limits.bodyRadius + 0.8;
+  const tryPlan = a => {
+    const path = [];
+    let from = { north: state.north, east: state.east };
+    let length = 0, detour = false;
+    for (let i = 0; i < wps.length; i++) {
+      const r = Planner.planPath(from, wps[i], { obstacles: world.obstacles, fence, alt: a, clearance });
+      if (!r) return null;
+      r.points.forEach((p, k) => path.push({ north: p.north, east: p.east, wp: k === r.points.length - 1 ? i : null }));
+      if (r.points.length > 1) detour = true;
+      wps[i] = r.goal;   // a point inside a building's clearance moves to the nearest free spot
+      length += r.length;
+      from = r.goal;
     }
+    return { path, length, detour };
+  };
+  let plan = tryPlan(alt);
+  let over = null;
+  if (!plan) {
+    // Boxed in at this height: climb over whatever stands on the straight lines.
+    let from = { north: state.north, east: state.east };
+    for (const w of wps) {
+      const len = Math.hypot(w.north - from.north, w.east - from.east);
+      const steps = Math.max(1, Math.ceil(len / 0.25));
+      for (const ob of world.obstacles || []) {
+        const top = ob.h + ((ob.roof && ob.roof.h) || 0);
+        if (top + limits.gotoClearance <= alt) continue;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const n = from.north + (w.north - from.north) * t, e = from.east + (w.east - from.east) * t;
+          if (Math.abs(n - ob.north) < ob.sizeN / 2 + clearance && Math.abs(e - ob.east) < ob.sizeE / 2 + clearance) {
+            alt = top + limits.gotoClearance;
+            over = ob.name;
+            break;
+          }
+        }
+      }
+      from = w;
+    }
+    if (fence) alt = Math.min(alt, fence.altMax - 0.3);
+    plan = tryPlan(alt) || { path: wps.map((w, i) => ({ ...w, wp: i })), length: 0, detour: false };
   }
-  if (fence) alt = Math.min(alt, fence.altMax - 0.3);
-  return { north, east, alt, climbFirst: alt > state.alt + 0.5, over };
+  const goal = wps[wps.length - 1];
+  return {
+    north: goal.north, east: goal.east, alt,
+    path: plan.path, waypoints: wps, leg: 0, length: plan.length,
+    climbFirst: alt > state.alt + 0.5, over, detour: plan.detour,
+  };
+}
+
+// One destination: a route with a single waypoint.
+function planGoto(state, north, east, world = {}, limits = FLIGHT_LIMITS) {
+  return planRoute(state, [{ north, east }], world, limits);
 }
 
 // Start a go-to (see planGoto). Only while flying: not disarmed, not
@@ -753,6 +810,6 @@ if (typeof module !== 'undefined' && module.exports) {
     GRAVITY, AIRFRAME, FLIGHT_LIMITS, GAINS, SPEED_PRESETS, MODES,
     createDroneState, sticksToVelocity, sticksActive, stepFlight,
     requestMode, applyStickOverride, wrapAngle, allocate, quatToEuler,
-    planGoto, requestGoto,
+    planGoto, planRoute, requestGoto,
   };
 }
