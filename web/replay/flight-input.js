@@ -25,6 +25,8 @@ const ACTION_KEYS = {
   KeyQ: 'slower',
   KeyE: 'faster',
   KeyR: 'reset',
+  KeyV: 'fpv',
+  Slash: 'guide',
 };
 
 const ARM_HOLD_S = 1.0;

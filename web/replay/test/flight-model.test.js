@@ -219,3 +219,11 @@ describe('jMAVSim physics and the mixer', () => {
     expect(state.ve).toBeGreaterThan(0);
   });
 });
+
+describe('fly-mode keys', () => {
+  it('has keys for the FPV window and the controls guide', () => {
+    expect(actionForKey('KeyV')).toBe('fpv');
+    expect(actionForKey('Slash')).toBe('guide');
+    expect(isFlightKey('KeyV')).toBe(true);
+  });
+});

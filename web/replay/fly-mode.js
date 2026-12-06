@@ -59,19 +59,11 @@ const FlyMode = (() => {
       <button type="button" data-fly="land">Land</button>
       <button type="button" data-fly="camera">Camera</button>
     </div>
-    <details class="fly-keys" open>
-      <summary>Keyboard</summary>
-      <dl>
-        <dt>W / S</dt><dd>climb / descend</dd>
-        <dt>A / D</dt><dd>turn left / right</dd>
-        <dt>Arrows</dt><dd>fly forward, back, sideways</dd>
-        <dt>Space (hold)</dt><dd>take off</dd>
-        <dt>H · G</dt><dd>hold · land</dd>
-        <dt>C</dt><dd>camera: chase, FPV, orbit, map</dd>
-        <dt>Q / E</dt><dd>slower / faster</dd>
-        <dt>R</dt><dd>back to the launch pad</dd>
-      </dl>
-    </details>
+    <div class="fly-keys">
+      <div class="fly-mini"><kbd>W</kbd><kbd>S</kbd> up/down <kbd>A</kbd><kbd>D</kbd> turn</div>
+      <div class="fly-mini"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> fly <kbd>G</kbd> land</div>
+      <button type="button" data-fly="guide" class="fly-guide-btn">Flying controls guide <kbd>?</kbd></button>
+    </div>
     <p id="flyTouchNote" class="fly-note" hidden>Touch sticks and gamepads arrive in the next update. For now, fly with a keyboard.</p>
     <button type="button" class="fly-exit" data-fly="exit">Back to recorded flights</button>`;
   document.querySelector('.overlay').appendChild(panel);
@@ -85,9 +77,141 @@ const FlyMode = (() => {
     const what = btn.dataset.fly;
     if (what === 'exit') exit();
     else if (what === 'qgc') toggleQgc();
+    else if (what === 'guide') openGuide();
     else if (what === 'arm') takeOff();
     else act(what);
   });
+
+  // ---- flying controls guide ---------------------------------------------------
+  // A keyboard map shown the first time someone flies, and on ? or the
+  // panel's guide button after that.
+  const GUIDE_SEEN_KEY = 'flightDeck.guideSeen';
+  const guide = document.createElement('div');
+  guide.id = 'flyGuide';
+  guide.className = 'fly-guide';
+  guide.hidden = true;
+  guide.setAttribute('role', 'dialog');
+  guide.setAttribute('aria-modal', 'true');
+  guide.setAttribute('aria-labelledby', 'flyGuideTitle');
+  guide.innerHTML = `
+    <div class="fly-guide-card">
+      <p class="mission-kicker">Flight school · keyboard = RC transmitter (Mode 2)</p>
+      <h2 id="flyGuideTitle">How to fly</h2>
+      <div class="fly-guide-sticks">
+        <section>
+          <h3>Left stick</h3>
+          <div class="keys-cross">
+            <kbd class="k-up">W</kbd><kbd class="k-left">A</kbd><kbd class="k-down">S</kbd><kbd class="k-right">D</kbd>
+          </div>
+          <p><b>W / S</b> climb · descend<br><b>A / D</b> turn left · right (yaw)</p>
+        </section>
+        <section>
+          <h3>Right stick</h3>
+          <div class="keys-cross">
+            <kbd class="k-up">↑</kbd><kbd class="k-left">←</kbd><kbd class="k-down">↓</kbd><kbd class="k-right">→</kbd>
+          </div>
+          <p><b>↑ / ↓</b> fly forward · back (pitch)<br><b>← / →</b> slide left · right (roll)<br><span class="dim">I J K L work too</span></p>
+        </section>
+      </div>
+      <ol class="fly-guide-steps">
+        <li><kbd class="wide">Space</kbd> <span><b>Hold 1 second</b> to arm and take off to 2.5 m</span></li>
+        <li><kbd>W</kbd><kbd>↑</kbd> <span><b>Climb, then fly.</b> Let go of every key and the drone brakes and holds its position</span></li>
+        <li><kbd>G</kbd> <span><b>Land</b> and disarm. <kbd>H</kbd> holds in place</span></li>
+      </ol>
+      <div class="fly-guide-more">
+        <span><kbd>V</kbd> FPV camera window</span>
+        <span><kbd>C</kbd> main camera: chase · FPV · orbit · map</span>
+        <span><kbd>Q</kbd><kbd>E</kbd> slower · faster</span>
+        <span><kbd>R</kbd> back to the pad</span>
+        <span><kbd>?</kbd> this guide</span>
+      </div>
+      <p class="fly-guide-note">The drone is a jMAVSim quadcopter with a PX4-style flight controller, simulated in your browser. Labelled SIM, never flight evidence.</p>
+      <button type="button" class="primary" id="flyGuideGo">Got it, let's fly</button>
+    </div>`;
+  document.querySelector('.overlay').appendChild(guide);
+  guide.addEventListener('click', e => { if (e.target === guide || e.target.id === 'flyGuideGo') closeGuide(); });
+
+  function openGuide() {
+    guide.hidden = false;
+    held.clear();
+    document.getElementById('flyGuideGo').focus();
+  }
+  function closeGuide() {
+    guide.hidden = true;
+    try { localStorage.setItem(GUIDE_SEEN_KEY, '1'); } catch (e) { /* private mode */ }
+  }
+  function guideSeen() {
+    try { return localStorage.getItem(GUIDE_SEEN_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  // ---- FPV window ------------------------------------------------------------------
+  // Picture-in-picture from the drone's own camera (fpvCamera, mounted on
+  // the airframe), with a small flight HUD. Click it to swap it with the
+  // main view.
+  const FPV_UPTILT = 15 * Math.PI / 180;   // FPV cameras tilt up to see ahead in forward flight
+  let fpvOn = true;
+  const fpv = document.createElement('div');
+  fpv.id = 'flyFpv';
+  fpv.className = 'fly-fpv';
+  fpv.hidden = true;
+  fpv.title = 'Drone camera. Click to swap with the main view (C cycles views, V hides this window)';
+  fpv.innerHTML = `
+    <div class="fpv-horizon" id="fpvHorizon"></div>
+    <div class="fpv-cross"></div>
+    <span class="fpv-tag" id="fpvTag"><i></i> FPV · CAM 0</span>
+    <span class="fpv-sim">SIM</span>
+    <span class="fpv-alt" id="fpvAlt">ALT 0.0</span>
+    <span class="fpv-spd" id="fpvSpd">SPD 0.0</span>
+    <span class="fpv-mode" id="fpvMode">DISARMED</span>`;
+  document.querySelector('.overlay').appendChild(fpv);
+  fpv.addEventListener('click', () => {
+    viewMode = viewMode === 'cam' ? 'chase' : 'cam';
+    if (viewMode === 'chase') updateChaseCamera(true);
+    applyViewMode();
+  });
+
+  function showFpv(on) {
+    fpvOn = on;
+    fpv.hidden = !(active && on);
+  }
+
+  // Draws the inset after the main frame. In FPV main view the inset shows
+  // the chase camera instead, so the pilot always has both.
+  function renderPip() {
+    if (!active || !fpvOn || fpv.hidden || !state) return;
+    const r = fpv.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return;
+    const swap = viewMode === 'cam';
+    const cam = swap ? chaseCam : fpvCamera;
+    const aspect = cam.aspect;
+    cam.aspect = r.width / r.height;
+    cam.updateProjectionMatrix();
+    const droneWasVisible = drone.visible;
+    drone.visible = swap;
+    const y = innerHeight - r.bottom;
+    renderer.setScissorTest(true);
+    renderer.setScissor(r.left, y, r.width, r.height);
+    renderer.setViewport(r.left, y, r.width, r.height);
+    renderer.render(scene, cam);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, innerWidth, innerHeight);
+    drone.visible = droneWasVisible;
+    cam.aspect = aspect;
+    cam.updateProjectionMatrix();
+  }
+
+  function updateFpvHud() {
+    if (fpv.hidden) return;
+    const swap = viewMode === 'cam';
+    setText(el('fpvTag'), swap ? 'CHASE CAM' : 'FPV · CAM 0');
+    fpv.classList.toggle('chase', swap);
+    // Horizon: rolls against the airframe and moves with pitch.
+    const pitchPx = state.pitch * 180 / Math.PI * 2.2;
+    el('fpvHorizon').style.transform = `translateY(${pitchPx.toFixed(1)}px) rotate(${(-state.roll * 180 / Math.PI).toFixed(1)}deg)`;
+    setText(el('fpvAlt'), 'ALT ' + state.alt.toFixed(1) + ' m');
+    setText(el('fpvSpd'), 'SPD ' + Math.hypot(state.vn, state.ve).toFixed(1) + ' m/s');
+    setText(el('fpvMode'), el('flyMode').textContent);
+  }
 
   // ---- helpers ---------------------------------------------------------------
   function say(text) {
@@ -146,6 +270,8 @@ const FlyMode = (() => {
 
   function act(action) {
     if (action === 'camera') { cycleView(); return; }
+    if (action === 'fpv') { showFpv(!fpvOn); return; }
+    if (action === 'guide') { if (guide.hidden) openGuide(); else closeGuide(); return; }
     if (action === 'slower' || action === 'faster') {
       presetIndex = Math.max(0, Math.min(SPEED_PRESETS.length - 1, presetIndex + (action === 'faster' ? 1 : -1)));
       say(`Speed: <strong>${SPEED_PRESETS[presetIndex].name.toUpperCase()}</strong>`);
@@ -214,7 +340,12 @@ const FlyMode = (() => {
   }
 
   window.addEventListener('keydown', e => {
-    if (!active || typingTarget(e) || !isFlightKey(e.code)) return;
+    if (!active || typingTarget(e)) return;
+    if (!guide.hidden) {
+      if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space' || e.code === 'Slash') { e.preventDefault(); closeGuide(); }
+      return;
+    }
+    if (!isFlightKey(e.code)) return;
     e.preventDefault();
     if (e.repeat) return;
     held.add(e.code);
@@ -257,6 +388,10 @@ const FlyMode = (() => {
     if (!livePill) return;
     livePill.innerHTML = fly ? '<i></i> sim · manual flight' : livePillHtml;
     livePill.classList.toggle('sim', fly);
+    const navFly = document.querySelector('.site-nav .nav-fly');
+    const navDemo = document.querySelector('.site-nav a[href="/demo/"]');
+    if (navFly) { if (fly) navFly.setAttribute('aria-current', 'page'); else navFly.removeAttribute('aria-current'); }
+    if (navDemo) { if (fly) navDemo.removeAttribute('aria-current'); else navDemo.setAttribute('aria-current', 'page'); }
   }
 
   function start() {
@@ -267,12 +402,16 @@ const FlyMode = (() => {
     lidarGroup.visible = false;
     fenceBox.visible = true;
     waypointObjects.forEach(o => { o.visible = false; });
+    fpvCamera.rotation.order = 'YXZ';
+    fpvCamera.rotation.x = FPV_UPTILT;
+    showFpv(fpvOn);
     resetToPad();
     viewMode = 'chase';
     updateChaseCamera(true);
     controls.target.copy(drone.position);
     applyViewMode();
     say('Manual flight <strong>— hold Space to take off</strong>');
+    if (!guideSeen() && !IS_MOBILE) openGuide();
     if (!animating) { animating = true; animate(); }
   }
 
@@ -316,6 +455,9 @@ const FlyMode = (() => {
     lidarGroup.visible = hud.toggleLidar.checked;
     fenceBox.visible = el('toggleFence').checked;
     waypointObjects.forEach(o => { o.visible = true; });
+    fpvCamera.rotation.x = 0;
+    fpv.hidden = true;
+    guide.hidden = true;
     viewMode = IS_MOBILE ? VIEW_MAP : VIEW_ORBIT;
     applyViewMode();
   }
@@ -374,6 +516,7 @@ const FlyMode = (() => {
     if (viewMode === 'chase') updateChaseCamera(false);
     if (viewMode === 'orbit') controls.target.lerp(drone.position, 0.1);
     updatePanel(now);
+    updateFpvHud();
     QgcLink.publish(state, now);
   }
 
@@ -386,6 +529,9 @@ const FlyMode = (() => {
     get active() { return active; },
     get state() { return state; },
     camera: chaseCam,
-    enter, exit, leave, tick, cycleView,
+    enter, exit, leave, tick, cycleView, renderPip, openGuide,
   };
 })();
+
+// Deep link: /demo/?fly=1 opens straight into manual flight.
+if (/[?&]fly=1\b/.test(location.search)) FlyMode.enter();
