@@ -147,6 +147,14 @@
     border-bottom-width:3px;border-radius:4px;background:rgba(232,244,239,.06);color:var(--text);font:800 10px/1 var(--mono);}
   kbd.wide{min-width:64px;}
   .fly-keys{display:grid;gap:6px;}
+  .fly-sticks{display:flex;align-items:center;justify-content:center;gap:12px;padding:4px 0;}
+  .fly-sticks span{color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.08em;}
+  .fly-sticks div{position:relative;width:30px;height:30px;border:1px solid var(--line);border-radius:50%;}
+  .fly-sticks div::before{content:"";position:absolute;left:50%;top:3px;bottom:3px;border-left:1px dashed var(--line);}
+  .fly-sticks i{position:absolute;left:11px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--amber);}
+  .fly-guide kbd.lit{background:var(--amber);color:#111;border-color:var(--amber);}
+  .fly-guide-try{color:var(--mint);font:11px var(--mono);text-align:center;margin:0 0 6px;}
+  .fpv-rec{top:22px;left:8px;color:#ff8080;}.fpv-hdg{top:6px;left:50%;transform:translateX(-50%);}
   .fly-mini{color:var(--muted);font-size:10px;}
   .fly-guide-btn{min-height:34px;font-size:10px;border-color:var(--mint);color:var(--mint);}
   /* Header and menu entry points for manual flight. */

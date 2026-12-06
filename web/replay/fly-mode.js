@@ -49,6 +49,9 @@ const FlyMode = (() => {
       <span>Motors</span>
       <i><b id="flyM1"></b><em>1</em></i><i><b id="flyM2"></b><em>2</em></i><i><b id="flyM3"></b><em>3</em></i><i><b id="flyM4"></b><em>4</em></i>
     </div>
+    <div class="fly-sticks" title="Live stick positions (RC Mode 2)">
+      <div><i id="flyStickL"></i></div><span>Sticks</span><div><i id="flyStickR"></i></div>
+    </div>
     <div class="fly-qgc" id="flyQgc" data-status="off">
       <span id="flyQgcText"><b>QGroundControl</b> · not connected</span>
       <button type="button" data-fly="qgc" id="flyQgcBtn">Connect QGC</button>
@@ -101,30 +104,31 @@ const FlyMode = (() => {
         <section>
           <h3>Left stick</h3>
           <div class="keys-cross">
-            <kbd class="k-up">W</kbd><kbd class="k-left">A</kbd><kbd class="k-down">S</kbd><kbd class="k-right">D</kbd>
+            <kbd class="k-up" data-code="KeyW">W</kbd><kbd class="k-left" data-code="KeyA">A</kbd><kbd class="k-down" data-code="KeyS">S</kbd><kbd class="k-right" data-code="KeyD">D</kbd>
           </div>
           <p><b>W / S</b> climb · descend<br><b>A / D</b> turn left · right (yaw)</p>
         </section>
         <section>
           <h3>Right stick</h3>
           <div class="keys-cross">
-            <kbd class="k-up">↑</kbd><kbd class="k-left">←</kbd><kbd class="k-down">↓</kbd><kbd class="k-right">→</kbd>
+            <kbd class="k-up" data-code="ArrowUp">↑</kbd><kbd class="k-left" data-code="ArrowLeft">←</kbd><kbd class="k-down" data-code="ArrowDown">↓</kbd><kbd class="k-right" data-code="ArrowRight">→</kbd>
           </div>
-          <p><b>↑ / ↓</b> fly forward · back (pitch)<br><b>← / →</b> slide left · right (roll)<br><span class="dim">I J K L work too</span></p>
+          <p><b>↑ / ↓</b> fly forward · back (pitch)<br><b>← / →</b> slide left · right (roll)<br><span class="dim"><kbd data-code="KeyI">I</kbd><kbd data-code="KeyJ">J</kbd><kbd data-code="KeyK">K</kbd><kbd data-code="KeyL">L</kbd> work too</span></p>
         </section>
       </div>
       <ol class="fly-guide-steps">
-        <li><kbd class="wide">Space</kbd> <span><b>Hold 1 second</b> to arm and take off to 2.5 m</span></li>
-        <li><kbd>W</kbd><kbd>↑</kbd> <span><b>Climb, then fly.</b> Let go of every key and the drone brakes and holds its position</span></li>
-        <li><kbd>G</kbd> <span><b>Land</b> and disarm. <kbd>H</kbd> holds in place</span></li>
+        <li><kbd class="wide" data-code="Space">Space</kbd> <span><b>Hold 1 second</b> to arm and take off to 2.5 m</span></li>
+        <li><kbd data-code="KeyW">W</kbd><kbd data-code="ArrowUp">↑</kbd> <span><b>Climb, then fly.</b> Let go of every key and the drone brakes and holds its position</span></li>
+        <li><kbd data-code="KeyG">G</kbd> <span><b>Land</b> and disarm. <kbd data-code="KeyH">H</kbd> holds in place</span></li>
       </ol>
       <div class="fly-guide-more">
-        <span><kbd>V</kbd> FPV camera window</span>
-        <span><kbd>C</kbd> main camera: chase · FPV · orbit · map</span>
-        <span><kbd>Q</kbd><kbd>E</kbd> slower · faster</span>
-        <span><kbd>R</kbd> back to the pad</span>
-        <span><kbd>?</kbd> this guide</span>
+        <span><kbd data-code="KeyV">V</kbd> FPV camera window</span>
+        <span><kbd data-code="KeyC">C</kbd> main camera: chase · FPV · orbit · map</span>
+        <span><kbd data-code="KeyQ">Q</kbd><kbd data-code="KeyE">E</kbd> slower · faster</span>
+        <span><kbd data-code="KeyR">R</kbd> back to the pad</span>
+        <span><kbd data-code="Slash">?</kbd> or <kbd data-code="F1">F1</kbd> this guide</span>
       </div>
+      <p class="fly-guide-try">Try the keys now: they light up here, and the drone hovers until you close this guide.</p>
       <p class="fly-guide-note">The drone is a jMAVSim quadcopter with a PX4-style flight controller, simulated in your browser. Labelled SIM, never flight evidence.</p>
       <button type="button" class="primary" id="flyGuideGo">Got it, let's fly</button>
     </div>`;
@@ -136,7 +140,11 @@ const FlyMode = (() => {
     held.clear();
     document.getElementById('flyGuideGo').focus();
   }
+  function litKey(code, on) {
+    for (const k of guide.querySelectorAll(`kbd[data-code="${code}"]`)) k.classList.toggle('lit', on);
+  }
   function closeGuide() {
+    for (const k of guide.querySelectorAll('kbd.lit')) k.classList.remove('lit');
     guide.hidden = true;
     try { localStorage.setItem(GUIDE_SEEN_KEY, '1'); } catch (e) { /* private mode */ }
   }
@@ -150,6 +158,7 @@ const FlyMode = (() => {
   // main view.
   const FPV_UPTILT = 15 * Math.PI / 180;   // FPV cameras tilt up to see ahead in forward flight
   let fpvOn = true;
+  let fpvStartedAt = performance.now();
   const fpv = document.createElement('div');
   fpv.id = 'flyFpv';
   fpv.className = 'fly-fpv';
@@ -160,6 +169,8 @@ const FlyMode = (() => {
     <div class="fpv-cross"></div>
     <span class="fpv-tag" id="fpvTag"><i></i> FPV · CAM 0</span>
     <span class="fpv-sim">SIM</span>
+    <span class="fpv-rec" id="fpvRec">REC 00:00</span>
+    <span class="fpv-hdg" id="fpvHdg">HDG 000</span>
     <span class="fpv-alt" id="fpvAlt">ALT 0.0</span>
     <span class="fpv-spd" id="fpvSpd">SPD 0.0</span>
     <span class="fpv-mode" id="fpvMode">DISARMED</span>`;
@@ -211,6 +222,9 @@ const FlyMode = (() => {
     setText(el('fpvAlt'), 'ALT ' + state.alt.toFixed(1) + ' m');
     setText(el('fpvSpd'), 'SPD ' + Math.hypot(state.vn, state.ve).toFixed(1) + ' m/s');
     setText(el('fpvMode'), el('flyMode').textContent);
+    setText(el('fpvHdg'), 'HDG ' + el('flyHdg').textContent.replace('°', ''));
+    const t = Math.floor((performance.now() - fpvStartedAt) / 1000);
+    setText(el('fpvRec'), 'REC ' + String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'));
   }
 
   // ---- helpers ---------------------------------------------------------------
@@ -320,6 +334,10 @@ const FlyMode = (() => {
     setText(el('flyVs'), state.vu.toFixed(1) + ' m/s');
     const hdg = ((state.yaw * 180 / Math.PI) % 360 + 360) % 360;
     setText(el('flyHdg'), String(Math.round(hdg) % 360).padStart(3, '0') + '°');
+    // Left stick: yaw across, throttle up. Right stick: roll across, pitch up.
+    const dot = (id, x, y) => { el(id).style.transform = `translate(${(x * 11).toFixed(1)}px, ${(-y * 11).toFixed(1)}px)`; };
+    dot('flyStickL', sticks.yaw, sticks.throttle);
+    dot('flyStickR', sticks.right, sticks.forward);
     state.rotors.forEach((r, i) => { el('flyM' + (i + 1)).style.height = Math.round(r * 100) + '%'; });
     const disarmed = state.mode === 'DISARMED';
     el('flyArmWrap').hidden = !disarmed;
@@ -342,7 +360,9 @@ const FlyMode = (() => {
   window.addEventListener('keydown', e => {
     if (!active || typingTarget(e)) return;
     if (!guide.hidden) {
-      if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space' || e.code === 'Slash') { e.preventDefault(); closeGuide(); }
+      if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Slash' || e.code === 'F1') { e.preventDefault(); closeGuide(); return; }
+      // Practice: light the key up, fly nothing.
+      if (isFlightKey(e.code)) { e.preventDefault(); litKey(e.code, true); }
       return;
     }
     if (!isFlightKey(e.code)) return;
@@ -354,6 +374,7 @@ const FlyMode = (() => {
   });
   window.addEventListener('keyup', e => {
     if (!active || !isFlightKey(e.code)) return;
+    litKey(e.code, false);
     e.preventDefault();
     held.delete(e.code);
   });
@@ -405,6 +426,7 @@ const FlyMode = (() => {
     fpvCamera.rotation.order = 'YXZ';
     fpvCamera.rotation.x = FPV_UPTILT;
     showFpv(fpvOn);
+    fpvStartedAt = performance.now();
     resetToPad();
     viewMode = 'chase';
     updateChaseCamera(true);
@@ -471,8 +493,8 @@ const FlyMode = (() => {
   function tick(dt) {
     if (!state) return;
     const now = performance.now();
-    // The mission menu is open over the flight: hover and ignore the keys.
-    if (!missionPicker.hidden) {
+    // The mission menu or the guide is open over the flight: hover and ignore the keys.
+    if (!missionPicker.hidden || !guide.hidden) {
       held.clear();
       sticks = { throttle: 0, yaw: 0, forward: 0, right: 0 };
       if (state.mode === 'POSCTL') state = requestMode(state, 'HOLD');

@@ -27,6 +27,7 @@ const ACTION_KEYS = {
   KeyR: 'reset',
   KeyV: 'fpv',
   Slash: 'guide',
+  F1: 'guide',
 };
 
 const ARM_HOLD_S = 1.0;

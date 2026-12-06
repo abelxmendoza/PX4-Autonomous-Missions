@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   FLIGHT_LIMITS, AIRFRAME, GRAVITY, allocate, createDroneState, sticksToVelocity, sticksActive, stepFlight,
   requestMode, applyStickOverride, wrapAngle,
 } from '../flight-model.js';
 import {
-  sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S,
+  sticksFromKeys, rampSticks, actionForKey, isFlightKey, ARM_HOLD_S, STICK_KEYS, ACTION_KEYS,
 } from '../flight-input.js';
 
 const CENTRE = { throttle: 0, yaw: 0, forward: 0, right: 0 };
@@ -224,6 +225,15 @@ describe('fly-mode keys', () => {
   it('has keys for the FPV window and the controls guide', () => {
     expect(actionForKey('KeyV')).toBe('fpv');
     expect(actionForKey('Slash')).toBe('guide');
+    expect(actionForKey('F1')).toBe('guide');
     expect(isFlightKey('KeyV')).toBe(true);
+  });
+
+  it('lists every flight key in the controls guide', () => {
+    const src = readFileSync(new URL('../fly-mode.js', import.meta.url), 'utf8');
+    const listed = new Set([...src.matchAll(/data-code="(\w+)"/g)].map(m => m[1]));
+    for (const code of [...Object.keys(STICK_KEYS), ...Object.keys(ACTION_KEYS)]) {
+      expect(listed.has(code), code).toBe(true);
+    }
   });
 });
