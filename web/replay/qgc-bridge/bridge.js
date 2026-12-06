@@ -179,8 +179,18 @@ function paramLimits() {
   return limits;
 }
 
+// Messages addressed to another vehicle on the same link are not ours.
+// 0 is broadcast; this sim is system 1, component 1 (the autopilot).
+function forUs(f) {
+  const sys = f.target_system != null ? f.target_system : f.target;
+  if (sys != null && sys !== 0 && sys !== 1) return false;
+  if (f.target_component != null && f.target_component !== 0 && f.target_component !== 1) return false;
+  return true;
+}
+
 function handle(msg) {
   const f = msg.fields;
+  if (!forUs(f)) return;
   switch (msg.name) {
     case 'HEARTBEAT':
       return;
@@ -309,4 +319,4 @@ wss.on('connection', (ws, req) => {
 log(`QGC bridge: page ws://127.0.0.1:${WS_PORT}  ->  MAVLink UDP ${QGC_HOST}:${QGC_PORT}`);
 log('Open the Flight Deck, press "Connect QGC" in the flight panel, and start QGroundControl.');
 
-module.exports = { handle, geo, px4Mode };
+module.exports = { handle, forUs, geo, px4Mode };
