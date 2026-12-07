@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  FLIGHT_LIMITS, createDroneState, sticksToVelocity, sticksActive, stepFlight,
+  FLIGHT_LIMITS, createDroneState, createManualFlightDrone, sticksToVelocity, sticksActive, stepFlight,
   requestMode, applyStickOverride, wrapAngle,
 } from '../flight-model.js';
 import {
@@ -24,6 +24,21 @@ function airborne(opts = {}) {
   let s = requestMode(createDroneState(opts), 'TAKEOFF');
   return fly(s, CENTRE, 6).state;
 }
+
+describe('manual flight spawn layout', () => {
+  it('keeps the first drone on the launch pad and spaces six drones at ground level', () => {
+    const pad = { north: 0, east: -3 };
+    const drones = Array.from({ length: 6 }, (_, index) => createManualFlightDrone(pad, index));
+    expect(drones[0]).toEqual(createDroneState(pad));
+    for (const [index, drone] of drones.entries()) {
+      expect(drone).toMatchObject({ alt: 0, mode: 'DISARMED' });
+      expect(drone.north).toBeGreaterThan(-5);
+      for (const other of drones.slice(index + 1)) {
+        expect(Math.hypot(drone.north - other.north, drone.east - other.east)).toBeGreaterThan(2);
+      }
+    }
+  });
+});
 
 describe('sticksToVelocity', () => {
   it('maps forward to the heading and right to 90 degrees clockwise of it', () => {

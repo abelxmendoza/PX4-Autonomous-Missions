@@ -53,6 +53,17 @@ function createDroneState(opts = {}) {
   };
 }
 
+const MANUAL_FLIGHT_MAX_DRONES = 6;
+
+function createManualFlightDrone(pad, index) {
+  const spacing = 2.8;
+  const eastSlot = [0, -1, 1][index % 3];
+  return createDroneState({
+    north: pad.north - Math.floor(index / 3) * spacing,
+    east: pad.east + eastSlot * spacing,
+  });
+}
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -238,7 +249,7 @@ function applyStickOverride(state, sticks) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     GRAVITY, FLIGHT_LIMITS, SPEED_PRESETS, MODES,
-    createDroneState, sticksToVelocity, sticksActive, stepFlight,
+    createDroneState, createManualFlightDrone, MANUAL_FLIGHT_MAX_DRONES, sticksToVelocity, sticksActive, stepFlight,
     requestMode, applyStickOverride, wrapAngle,
   };
 }

@@ -118,6 +118,21 @@
   .fly-panel[hidden]{display:none;}
   .live-pill.sim{color:var(--amber);border-color:var(--amber);}
   .fly-badge{align-self:flex-start;padding:3px 8px;border:1px solid var(--amber);color:var(--amber);font:800 9px var(--mono);letter-spacing:.14em;text-transform:uppercase;}
+  .fly-fleet{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+  .fly-fleet label{display:grid;gap:4px;color:var(--muted);}
+  .fly-fleet select{width:100%;min-height:38px;color:var(--text);}
+  .search-plan{border-block:1px solid var(--line);padding-block:9px;}
+  .search-plan summary{cursor:pointer;color:var(--mint);font-weight:750;}
+  .search-plan fieldset{border:0;margin:6px 0;padding:0;min-width:0;}
+  .search-plan fieldset:disabled .search-bounds{opacity:.65;}
+  .search-plan canvas{display:block;width:100%;height:auto;touch-action:none;border:1px solid var(--line);cursor:crosshair;}
+  .search-plan .fly-note{margin-block:5px;}
+  .search-bounds{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px;}
+  .search-bounds label{display:grid;gap:2px;color:var(--muted);}
+  .search-bounds input{min-width:0;width:100%;background:#0d1c1d;color:var(--text);border:1px solid var(--panel-b);padding:5px;}
+  .search-plan progress{width:100%;accent-color:var(--mint);}
+  .search-roster{margin:4px 0 8px;padding:0;list-style:none;}
+  .search-roster li{display:flex;justify-content:space-between;gap:6px;}
   .fly-mode-row{display:flex;justify-content:space-between;align-items:baseline;}
   .fly-mode{font:800 18px var(--display);letter-spacing:-.01em;color:var(--mint);}
   .fly-mode[data-mode="DISARMED"]{color:var(--muted);}
@@ -2047,6 +2062,7 @@ if (window.ResizeObserver && transportEl) {
   new ResizeObserver(syncTransportHeight).observe(transportEl);
 }
 </script>
+<script src="../fleet-search.js"></script>
 <script src="../fly-mode.js"></script>
 <script>
 if (new URLSearchParams(window.location.search).get('mode') === 'fly') {
